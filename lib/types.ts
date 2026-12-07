@@ -1,3 +1,5 @@
+import type { ExifInfo } from "./exif"
+
 // Curve point for tone curves
 export interface CurvePoint {
   x: number // 0-255 input
@@ -66,6 +68,11 @@ export interface LoadedLUT {
 export interface PhotoSettings {
   /** Preset the current look came from (for highlighting); not used for rendering. */
   presetId?: string | null
+  /** Strength was picked automatically for this photo (and the limit that set it). */
+  lutAuto?: boolean
+  lutAutoReason?: string
+  /** Upper bound for auto strength: the preset's own strength. */
+  lutMaxIntensity?: number
 
   // LUT
   lutData: ImageData | null
@@ -109,6 +116,8 @@ export interface Photo {
   url: string
   /** Small JPEG for the library strip; filled in asynchronously after import. */
   thumbUrl?: string
+  /** Camera data, when the file has EXIF; filled in after import. */
+  exif?: ExifInfo | null
   name: string
   settings: PhotoSettings
 }

@@ -1,18 +1,22 @@
 /// <reference lib="webworker" />
 import { RenderEngine } from "./engine"
 import type { LutTable, RenderSettings } from "./pipeline"
+import type { AutoStrengthResult, StrengthHints } from "./auto-strength"
 
 export type WorkerRequest =
   | { type: "lut"; id: number; lut: LutTable }
   | { type: "source"; id: string; image: ImageBitmap }
   | { type: "preview"; seq: number; sourceId: string; settings: RenderSettings; lutId: number | null }
   | { type: "thumb-source"; id: string; image: ImageBitmap }
+  | { type: "analysis-source"; id: string; image: ImageBitmap }
+  | { type: "auto"; seq: number; sourceId: string; settings: RenderSettings; lutId: number | null; hints: StrengthHints }
   | { type: "thumb"; seq: number; sourceId: string; settings: RenderSettings; lutId: number | null }
   | { type: "export"; seq: number; file: Blob; settings: RenderSettings; lutId: number | null; quality: number }
 
 export type WorkerResponse =
   | { type: "preview"; seq: number; image: ImageBitmap | null }
   | { type: "export"; seq: number; blob: Blob }
+  | { type: "auto"; seq: number; result: AutoStrengthResult | null }
   | { type: "error"; seq: number; message: string }
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope
@@ -44,6 +48,15 @@ ctx.onmessage = async (e: MessageEvent<WorkerRequest>) => {
         const canvas = engine.renderThumb(msg.sourceId, msg.settings, msg.lutId) as OffscreenCanvas | null
         const image = canvas ? canvas.transferToImageBitmap() : null
         ctx.postMessage({ type: "preview", seq: msg.seq, image } satisfies WorkerResponse, image ? [image] : [])
+        break
+      }
+      case "analysis-source":
+        engine.setAnalysisSource(msg.id, msg.image)
+        msg.image.close()
+        break
+      case "auto": {
+        const result = engine.autoStrength(msg.sourceId, msg.settings, msg.lutId, msg.hints)
+        ctx.postMessage({ type: "auto", seq: msg.seq, result } satisfies WorkerResponse)
         break
       }
       case "export": {

@@ -46,6 +46,9 @@ export function PhotoEditor() {
     applyLUTToAll,
     applyPresetToAll,
     applyPresetToSelected,
+    autoStrengthSelected,
+    autoStrength,
+    setAutoStrength,
     resetSettings,
   } = usePhotoEditor()
 
@@ -65,6 +68,7 @@ export function PhotoEditor() {
       onOriginal={() => selectedPhoto && resetSettings(selectedPhoto.id)}
       onClose={() => setShowPresetGrid(false)}
       compact={compact}
+      autoStrength={autoStrength}
     />
   )
 
@@ -171,6 +175,7 @@ export function PhotoEditor() {
             categories={categories}
             showPresetGrid={showPresetGrid}
             onTogglePresetGrid={togglePresetGrid}
+            onAutoStrengthNow={autoStrengthSelected}
           />
         </div>
       </div>
@@ -209,6 +214,9 @@ export function PhotoEditor() {
         categories={categories}
         showPresetGrid={showPresetGrid}
         onTogglePresetGrid={togglePresetGrid}
+        autoStrength={autoStrength}
+        onAutoStrengthChange={setAutoStrength}
+        onAutoStrengthNow={autoStrengthSelected}
       />
     </div>
   )

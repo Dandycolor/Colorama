@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Button } from "@/components/ui/button"
 import { createPreviewScheduler, loadPreviewSource } from "@/lib/render/renderer"
+import { formatExposure } from "@/lib/exif"
 
 interface PhotoPreviewProps {
   photo: Photo | null
@@ -201,9 +202,12 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
   return (
     <div className="flex-1 flex flex-col bg-background overflow-hidden">
       <div className="flex items-center justify-between px-4 py-2 border-b border-border">
-        <div className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full bg-muted-foreground/30" />
-          <span className="text-sm text-muted-foreground">untitled</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-2 h-2 rounded-full bg-muted-foreground/30 shrink-0" />
+          <span className="text-sm text-muted-foreground truncate">{photo.name}</span>
+          {photo.exif && (
+            <span className="text-xs text-muted-foreground/70 truncate hidden md:inline">{formatExposure(photo.exif)}</span>
+          )}
         </div>
         <div className="flex items-center gap-1">
           <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={handleZoomOut}>

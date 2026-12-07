@@ -4,6 +4,10 @@ import { useState, useCallback, useEffect, useRef } from "react"
 import { type Photo, type PhotoSettings, defaultSettings, defaultCurve, defaultHSL } from "@/lib/types"
 import { loadLUTFromUrl } from "@/lib/lut-parser"
 import type { Preset } from "@/lib/presets"
+import { readExif } from "@/lib/exif"
+import { computeAutoStrength } from "@/lib/render/renderer"
+
+const AUTO_KEY = "colorama_auto_strength"
 
 const THUMB_EDGE = 320
 
@@ -39,6 +43,9 @@ export async function presetToSettings(preset: Preset): Promise<Partial<PhotoSet
     lutData: lut ? lut.data : null,
     lutName: lut ? preset.name : null,
     lutIntensity: preset.intensity ?? 100,
+    lutMaxIntensity: preset.intensity ?? 100,
+    lutAuto: false,
+    lutAutoReason: undefined,
     exposure: a.exposure ?? 0,
     contrast: a.contrast ?? 0,
     highlights: a.highlights ?? 0,
@@ -79,6 +86,25 @@ export async function presetToSettings(preset: Preset): Promise<Partial<PhotoSet
   }
 }
 
+/**
+ * Picks the LUT strength for this particular photo (see auto-strength.ts):
+ * the strongest value up to the preset's own that keeps brightness, colour
+ * and clipping within limits. EXIF (scene brightness, ISO) tightens limits.
+ */
+export async function adaptStrength(
+  photo: Pick<Photo, "id" | "file" | "exif">,
+  settings: PhotoSettings,
+): Promise<Partial<PhotoSettings>> {
+  if (!settings.lutData) return {}
+  const max = settings.lutMaxIntensity ?? 100
+  const result = await computeAutoStrength(photo.id, photo.file, { ...settings, lutIntensity: max }, {
+    ev100: photo.exif?.ev100,
+    iso: photo.exif?.iso,
+  })
+  if (!result) return {}
+  return { lutIntensity: result.strength, lutAuto: true, lutAutoReason: result.limitedBy }
+}
+
 export function usePhotoEditor() {
   const [photos, setPhotos] = useState<Photo[]>([])
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null)
@@ -86,6 +112,22 @@ export function usePhotoEditor() {
   photosRef.current = photos
 
   const selectedPhoto = photos.find((p) => p.id === selectedPhotoId) || null
+
+  // Auto strength on by default; remembered per browser.
+  const [autoStrength, setAutoStrengthState] = useState(true)
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(AUTO_KEY) === "0") setAutoStrengthState(false)
+    } catch {}
+  }, [])
+  const setAutoStrength = useCallback((on: boolean) => {
+    setAutoStrengthState(on)
+    try {
+      localStorage.setItem(AUTO_KEY, on ? "1" : "0")
+    } catch {}
+  }, [])
+  const autoRef = useRef(autoStrength)
+  autoRef.current = autoStrength
 
   // Release object URLs when the editor unmounts.
   useEffect(() => {
@@ -111,9 +153,11 @@ export function usePhotoEditor() {
     setPhotos((prev) => [...prev, ...newPhotos])
     setSelectedPhotoId((current) => current ?? newPhotos[0].id)
 
-    // Thumbnails one at a time, so a big batch doesn't decode everything at once.
+    // Thumbnails and EXIF one at a time, so a big batch doesn't decode everything at once.
     void (async () => {
       for (const photo of newPhotos) {
+        const exif = await readExif(photo.file)
+        if (exif) setPhotos((prev) => prev.map((p) => (p.id === photo.id ? { ...p, exif } : p)))
         const thumbUrl = await makeThumbnail(photo.file)
         if (!thumbUrl) continue
         setPhotos((prev) => {
@@ -157,27 +201,55 @@ export function usePhotoEditor() {
     [],
   )
 
-  const applyPresetToAll = useCallback(async (preset: Preset) => {
+  /** Preset settings for one photo, with auto strength when enabled. */
+  const settingsFor = useCallback(async (photo: Photo, base: Partial<PhotoSettings>) => {
+    if (!autoRef.current || !base.lutData) return base
     try {
-      const settings = await presetToSettings(preset)
-      setPhotos((prev) => prev.map((p) => ({ ...p, settings: { ...p.settings, ...settings } })))
+      return { ...base, ...(await adaptStrength(photo, { ...photo.settings, ...base } as PhotoSettings)) }
     } catch (error) {
-      console.error("Failed to apply preset:", error)
+      console.error("Auto strength failed:", error)
+      return base
     }
   }, [])
 
-  const applyPresetToSelected = useCallback(
+  const applyPresetToAll = useCallback(
     async (preset: Preset) => {
-      if (!selectedPhotoId) return
-      const target = selectedPhotoId
       try {
-        updatePhotoSettings(target, await presetToSettings(preset))
+        const base = await presetToSettings(preset)
+        // Batch: the look is the same, the strength adapts to every photo.
+        for (const photo of photosRef.current) {
+          updatePhotoSettings(photo.id, await settingsFor(photo, base))
+        }
       } catch (error) {
         console.error("Failed to apply preset:", error)
       }
     },
-    [selectedPhotoId, updatePhotoSettings],
+    [settingsFor, updatePhotoSettings],
   )
+
+  const applyPresetToSelected = useCallback(
+    async (preset: Preset) => {
+      const photo = photosRef.current.find((p) => p.id === selectedPhotoId)
+      if (!photo) return
+      try {
+        updatePhotoSettings(photo.id, await settingsFor(photo, await presetToSettings(preset)))
+      } catch (error) {
+        console.error("Failed to apply preset:", error)
+      }
+    },
+    [selectedPhotoId, settingsFor, updatePhotoSettings],
+  )
+
+  /** "Auto" button next to the strength slider. */
+  const autoStrengthSelected = useCallback(async () => {
+    const photo = photosRef.current.find((p) => p.id === selectedPhotoId)
+    if (!photo?.settings.lutData) return
+    try {
+      updatePhotoSettings(photo.id, await adaptStrength(photo, photo.settings))
+    } catch (error) {
+      console.error("Auto strength failed:", error)
+    }
+  }, [selectedPhotoId, updatePhotoSettings])
 
   const resetSettings = useCallback(
     (id: string) => {
@@ -197,6 +269,9 @@ export function usePhotoEditor() {
     applyLUTToAll,
     applyPresetToAll,
     applyPresetToSelected,
+    autoStrengthSelected,
+    autoStrength,
+    setAutoStrength,
     resetSettings,
   }
 }

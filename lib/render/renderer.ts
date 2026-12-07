@@ -4,7 +4,8 @@
 // engine on the main thread when Workers + OffscreenCanvas are unavailable.
 
 import type { PhotoSettings } from "../types"
-import { RenderEngine } from "./engine"
+import { ANALYSIS_CACHE, RenderEngine } from "./engine"
+import type { AutoStrengthResult, StrengthHints } from "./auto-strength"
 import type { LutTable, RenderSettings } from "./pipeline"
 import type { WorkerRequest, WorkerResponse } from "./render.worker"
 
@@ -77,6 +78,8 @@ function failWorker(reason: string) {
   sentLuts.clear()
   currentSource = null
   thumbSource = null
+  analysisLoaded.length = 0
+  analysisPending.clear()
 }
 
 function getWorker(): Worker | null {
@@ -96,6 +99,7 @@ function getWorker(): Worker | null {
     pending.delete(msg.seq)
     if (msg.type === "error") p.reject(new Error(msg.message))
     else if (msg.type === "preview") p.resolve(msg.image)
+    else if (msg.type === "auto") p.resolve(msg.result)
     else p.resolve(msg.blob)
   }
   worker.onerror = (e) => {
@@ -272,6 +276,52 @@ export async function renderThumb(sourceId: string, settings: PhotoSettings): Pr
   const canvas = getLocal().renderThumb(sourceId, render, lutId) as HTMLCanvasElement | null
   // The engine reuses its canvas, so hand back an independent copy.
   return canvas ? createImageBitmap(canvas) : null
+}
+
+// ---- Auto strength ------------------------------------------------------
+
+const ANALYSIS_EDGE = 320
+// Mirrors the engine's insertion-ordered cache of analysis sources.
+const analysisLoaded: string[] = []
+const analysisPending = new Map<string, Promise<void>>()
+
+function ensureAnalysisSource(id: string, file: Blob): Promise<void> {
+  if (analysisLoaded.includes(id)) return Promise.resolve()
+  let pending = analysisPending.get(id)
+  if (!pending) {
+    pending = (async () => {
+      const image = await decodeScaled(file, ANALYSIS_EDGE)
+      if (getWorker()) post({ type: "analysis-source", id, image }, [image])
+      else {
+        getLocal().setAnalysisSource(id, image)
+        image.close()
+      }
+      analysisLoaded.push(id)
+      if (analysisLoaded.length > ANALYSIS_CACHE) analysisLoaded.shift()
+    })().finally(() => analysisPending.delete(id))
+    analysisPending.set(id, pending)
+  }
+  return pending
+}
+
+/**
+ * Strongest LUT strength (up to settings.lutIntensity) that keeps this photo
+ * within limits. `id` identifies the photo; its small copy is cached.
+ */
+export async function computeAutoStrength(
+  id: string,
+  file: Blob,
+  settings: PhotoSettings,
+  hints: StrengthHints = {},
+): Promise<AutoStrengthResult | null> {
+  const { render, lut } = split(settings)
+  if (!lut) return null
+  await ensureAnalysisSource(id, file)
+  const lutId = ensureLut(lut)
+  if (getWorker()) {
+    return request<AutoStrengthResult | null>({ type: "auto", seq: ++seq, sourceId: id, settings: render, lutId, hints })
+  }
+  return getLocal().autoStrength(id, render, lutId, hints)
 }
 
 // ---- Export -------------------------------------------------------------

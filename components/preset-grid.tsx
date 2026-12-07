@@ -20,6 +20,8 @@ export interface PresetGridItem {
   active?: boolean
   dimmed?: boolean
   badge?: string
+  /** Show the LUT strength the tile was rendered with (e.g. picked by auto strength). */
+  showStrength?: boolean
 }
 
 interface Props {
@@ -99,6 +101,7 @@ function Tile({ item, onSelect }: { item: PresetGridItem; onSelect: (id: string)
   const [visible, setVisible] = useState(false)
   const [rendered, setRendered] = useState<string | null>(null)
   const [error, setError] = useState(false)
+  const [strength, setStrength] = useState<number | null>(null)
   const getSettings = useRef(item.getSettings)
   getSettings.current = item.getSettings
 
@@ -119,6 +122,7 @@ function Tile({ item, onSelect }: { item: PresetGridItem; onSelect: (id: string)
       try {
         const settings = await getSettings.current()
         if (cancelled) return
+        setStrength(settings.lutData ? Math.round(settings.lutIntensity) : null)
         const bmp = await renderThumb(grid.sourceId, settings)
         const canvas = canvasRef.current
         if (bmp && canvas && !cancelled) {
@@ -161,6 +165,11 @@ function Tile({ item, onSelect }: { item: PresetGridItem; onSelect: (id: string)
         )}
         {error && (
           <div className="absolute inset-0 flex items-center justify-center text-[10px] text-destructive">failed</div>
+        )}
+        {item.showStrength && strength !== null && rendered === key && (
+          <span className="absolute bottom-1.5 left-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/70">
+            {strength}%
+          </span>
         )}
         {item.badge && (
           <span className="absolute top-1.5 right-1.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-black/70">

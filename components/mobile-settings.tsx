@@ -34,6 +34,7 @@ interface MobileSettingsProps {
   categories?: { id: string; name: string }[]
   showPresetGrid?: boolean
   onTogglePresetGrid?: () => void
+  onAutoStrengthNow?: () => void
 }
 
 type MobileTab = "presets" | "adjust" | "effects"
@@ -100,6 +101,7 @@ export function MobileSettings({
   categories: categoriesProp = [{ id: 'all', name: 'All' }],
   showPresetGrid = false,
   onTogglePresetGrid,
+  onAutoStrengthNow,
   }: MobileSettingsProps) {
   const [activeTab, setActiveTab] = useState<MobileTab>("presets")
   const [selectedPresetCategory, setSelectedPresetCategory] = useState<string>("all")
@@ -375,13 +377,20 @@ export function MobileSettings({
         {activeTab === "adjust" && settings && (
           <div className="py-2">
             {settings.lutData && (
+              <>
               <MobileSliderRow
-                label={`Filter strength · ${settings.lutName ?? "LUT"}`}
+                label={`Filter strength · ${settings.lutName ?? "LUT"}${settings.lutAuto ? " · Auto" : ""}`}
                 value={settings.lutIntensity}
-                onChange={(v) => updateSetting("lutIntensity", v)}
+                onChange={(v) => photo && onUpdateSettings(photo.id, { lutIntensity: v, lutAuto: false })}
                 min={0}
                 max={100}
               />
+              {onAutoStrengthNow && !settings.lutAuto && (
+                <button onClick={onAutoStrengthNow} className="mx-4 mb-1 text-[11px] px-2 py-0.5 rounded bg-muted text-muted-foreground">
+                  Auto strength
+                </button>
+              )}
+              </>
             )}
             <Collapsible defaultOpen>
               <CollapsibleTrigger className="flex items-center justify-between w-full py-2 px-4">

@@ -3,6 +3,9 @@
 // slider move only costs one pass of renderPixels.
 
 import { renderPixels, type LutTable, type RenderSettings } from "./pipeline"
+import { autoStrength, type AutoStrengthResult, type StrengthHints } from "./auto-strength"
+
+export const ANALYSIS_CACHE = 12
 
 type AnyCanvas = OffscreenCanvas | HTMLCanvasElement
 type Ctx2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
@@ -78,6 +81,30 @@ export class RenderEngine {
     renderPixels(this.thumbFrame.data, src.width, src.height, settings, this.lut(lutId))
     ctx2d(this.thumbOutput, false).putImageData(this.thumbFrame, 0, 0)
     return this.thumbOutput
+  }
+
+  // Small copies of recent photos for auto-strength analysis (kept apart from
+  // the preview/thumbnail sources so batch analysis never disturbs them).
+  private analysis = new Map<string, { pixels: Uint8ClampedArray; width: number; height: number }>()
+
+  setAnalysisSource(id: string, image: ImageBitmap) {
+    const { width, height } = image
+    const canvas = this.makeCanvas(width, height)
+    const ctx = ctx2d(canvas, true)
+    ctx.drawImage(image, 0, 0)
+    this.analysis.delete(id)
+    this.analysis.set(id, { pixels: ctx.getImageData(0, 0, width, height).data, width, height })
+    if (this.analysis.size > ANALYSIS_CACHE) this.analysis.delete(this.analysis.keys().next().value as string)
+  }
+
+  hasAnalysisSource(id: string) {
+    return this.analysis.has(id)
+  }
+
+  autoStrength(id: string, settings: RenderSettings, lutId: number | null, hints: StrengthHints): AutoStrengthResult | null {
+    const src = this.analysis.get(id)
+    if (!src) return null
+    return autoStrength(src.pixels, src.width, src.height, settings, this.lut(lutId), hints)
   }
 
   /** Full-resolution render straight to an encoded JPEG. */

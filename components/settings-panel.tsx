@@ -36,6 +36,27 @@ interface SettingsPanelProps {
   categories?: { id: string; name: string }[]
   showPresetGrid?: boolean
   onTogglePresetGrid?: () => void
+  autoStrength?: boolean
+  onAutoStrengthChange?: (on: boolean) => void
+  onAutoStrengthNow?: () => void
+}
+
+/** Human text for why auto strength stopped below the preset's maximum. */
+export function autoReasonText(reason?: string) {
+  switch (reason) {
+    case "darkening":
+      return "kept from darkening the photo"
+    case "brightening":
+      return "kept from washing it out"
+    case "color":
+      return "kept from shifting colours too far"
+    case "shadows":
+      return "kept from crushing shadows"
+    case "highlights":
+      return "kept from blowing highlights"
+    default:
+      return "full preset strength fits this photo"
+  }
 }
 
 interface SliderRowProps {
@@ -230,6 +251,9 @@ export function SettingsPanel({
   onResetSettings,
   showPresetGrid = false,
   onTogglePresetGrid,
+  autoStrength = true,
+  onAutoStrengthChange,
+  onAutoStrengthNow,
 }: SettingsPanelProps) {
   const [selectedLutIndex, setSelectedLutIndex] = useState<number | null>(null)
   const [selectedXMPIndex, setSelectedXMPIndex] = useState<number | null>(null)
@@ -449,6 +473,21 @@ export function SettingsPanel({
               defaultOpen={true}
               action={
                 onTogglePresetGrid && (
+                  <>
+                  {onAutoStrengthChange && (
+                    <button
+                      onClick={() => onAutoStrengthChange(!autoStrength)}
+                      className={cn(
+                        "px-2 py-1 rounded text-xs transition-colors",
+                        autoStrength
+                          ? "bg-[#a87c5a]/25 text-[#d9ae8c]"
+                          : "text-muted-foreground hover:text-foreground hover:bg-muted",
+                      )}
+                      title="Pick each preset's strength from the photo itself"
+                    >
+                      Auto
+                    </button>
+                  )}
                   <button
                     onClick={onTogglePresetGrid}
                     className={cn(
@@ -462,6 +501,7 @@ export function SettingsPanel({
                     <LayoutGrid className="w-3.5 h-3.5" />
                     Grid
                   </button>
+                  </>
                 )
               }
             >
@@ -691,9 +731,23 @@ export function SettingsPanel({
                 <SliderRow
                   label="Strength"
                   value={photo.settings.lutIntensity}
-                  onChange={(v) => updateSetting("lutIntensity", v)}
+                  onChange={(v) => onUpdateSettings(photo.id, { lutIntensity: v, lutAuto: false })}
                   min={0}
                 />
+                <div className="flex items-center gap-2 pl-[92px]">
+                  <span className="flex-1 text-[11px] text-muted-foreground">
+                    {photo.settings.lutAuto ? `Auto · ${autoReasonText(photo.settings.lutAutoReason)}` : "Manual"}
+                  </span>
+                  {onAutoStrengthNow && (
+                    <button
+                      onClick={onAutoStrengthNow}
+                      className="text-[11px] px-2 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground"
+                      title="Pick the strength from this photo"
+                    >
+                      Auto
+                    </button>
+                  )}
+                </div>
               </Section>
             )}
             <Section title="Light" defaultOpen={true}>

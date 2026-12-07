@@ -3,7 +3,7 @@
 import { useMemo } from "react"
 import { X } from "lucide-react"
 import { PresetGrid, type PresetGridItem } from "./preset-grid"
-import { presetToSettings } from "@/hooks/use-photo-editor"
+import { adaptStrength, presetToSettings } from "@/hooks/use-photo-editor"
 import { defaultSettings, type Photo } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 
@@ -16,10 +16,12 @@ interface Props {
   onOriginal: () => void
   onClose: () => void
   compact?: boolean
+  /** Render each preset at the strength auto picks for this photo. */
+  autoStrength?: boolean
 }
 
 /** The current photo rendered with every preset; clicking a tile applies it. */
-export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose, compact }: Props) {
+export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose, compact, autoStrength }: Props) {
   const activeId = photo?.settings.presetId ?? null
 
   const items = useMemo<PresetGridItem[]>(
@@ -35,12 +37,16 @@ export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose,
         id: p.id,
         label: p.name,
         sublabel: p.description,
-        settingsKey: JSON.stringify(p),
-        getSettings: async () => ({ ...defaultSettings, ...(await presetToSettings(p)) }),
+        settingsKey: JSON.stringify([p, !!autoStrength]),
+        getSettings: async () => {
+          const s = { ...defaultSettings, ...(await presetToSettings(p)) }
+          return autoStrength && photo ? { ...s, ...(await adaptStrength(photo, s)) } : s
+        },
         active: p.id === activeId,
+        showStrength: true,
       })),
     ],
-    [presets, activeId],
+    [presets, activeId, autoStrength, photo],
   )
 
   const select = (id: string) => {
