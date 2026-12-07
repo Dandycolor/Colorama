@@ -21,7 +21,23 @@ export interface LutTable {
 }
 
 const GRAIN_AMOUNT = 60
+/**
+ * Grain is defined on a lattice of GRAIN_REF cells along the image's long
+ * edge, so a 2048 px preview and a 6000 px export show the same grain (same
+ * size relative to the frame, same pattern) instead of per-pixel noise that
+ * gets ~3x finer, and visually weaker, at full resolution.
+ */
+const GRAIN_REF = 2048
 const CURVE_BLEND = 0.35
+
+/** Deterministic noise in [-0.5, 0.5) for a lattice point. */
+function grainHash(x: number, y: number): number {
+  let h = Math.imul(x, 0x27d4eb2d) ^ Math.imul(y + 0x9e3779b9, 0x165667b1)
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b)
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
+  h ^= h >>> 16
+  return (h >>> 0) / 4294967296 - 0.5
+}
 
 const DEFAULT_CURVE: readonly CurvePoint[] = [
   { x: 0, y: 0 },
@@ -289,7 +305,16 @@ export function renderPixels(
   const doVib = settings.vibrance !== 0
   const fadeAmount = fade * 10
   const fadeMult = 1 - fade * 0.05
-  const grainAmp = grain * GRAIN_AMOUNT
+  // Lattice cell size in pixels. Below 1 (small renders such as thumbnails)
+  // each pixel averages several cells, so the visible amplitude drops.
+  const grainCell = Math.max(width, height) / GRAIN_REF
+  const grainStep = grainCell > 1 ? 1 / grainCell : 1
+  const grainAmp = grain * GRAIN_AMOUNT * Math.min(1, grainCell)
+  let gx0 = -1
+  let g00 = 0
+  let g10 = 0
+  let g01 = 0
+  let g11 = 0
 
   const splitMid = split ? 50 + split.balance * 0.25 : 0
 
@@ -300,6 +325,15 @@ export function renderPixels(
   let i = 0
   for (let y = 0; y < height; y++) {
     const dy2 = (y - cy) * (y - cy)
+    // Grain lattice row: bilinear between two rows of cells.
+    const gy = y * grainStep
+    const gy0 = gy | 0
+    const wy = gy - gy0
+    const wyA = 1 - wy
+    // Normalising by sqrt(sum of squared weights) keeps the noise strength
+    // the same between lattice points and on them (no visible grid).
+    const ny = wyA * wyA + wy * wy
+    gx0 = -1
     for (let x = 0; x < width; x++, i += 4) {
       let r = data[i]
       let g = data[i + 1]
@@ -476,7 +510,20 @@ export function renderPixels(
       b = b < 0 ? 0 : b > 255 ? 255 : b
 
       if (grainAmp) {
-        const noise = (Math.random() - 0.5) * grainAmp
+        const gx = x * grainStep
+        const ix = gx | 0
+        if (ix !== gx0) {
+          gx0 = ix
+          g00 = grainHash(ix, gy0)
+          g10 = grainHash(ix + 1, gy0)
+          g01 = grainHash(ix, gy0 + 1)
+          g11 = grainHash(ix + 1, gy0 + 1)
+        }
+        const wx = gx - ix
+        const wxA = 1 - wx
+        const n =
+          ((g00 * wxA + g10 * wx) * wyA + (g01 * wxA + g11 * wx) * wy) / Math.sqrt((wxA * wxA + wx * wx) * ny)
+        const noise = n * grainAmp
         r = r + noise
         g = g + noise
         b = b + noise
