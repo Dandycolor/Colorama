@@ -4,6 +4,8 @@ import type { ToneCurves, HSLSettings, SplitToning } from "./types"
 export interface Preset {
   id: string
   name: string
+  /** Readable name for lists ("Bright and Clean"); `name` is the short code. */
+  title?: string
   category: string
   description: string
   lutPath?: string

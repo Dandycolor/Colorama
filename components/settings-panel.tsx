@@ -1,7 +1,7 @@
 "use client"
 
 import type React from "react"
-import { Check, ChevronDown, Settings2, Upload, X, Trash2, Circle, LayoutGrid } from "lucide-react"
+import { Check, ChevronDown, Upload, X, Trash2, Circle, LayoutGrid, Rows3, SlidersHorizontal, Share } from "lucide-react"
 import { useState, useCallback, useMemo, useEffect } from "react"
 import type { Photo, PhotoSettings, LoadedLUT, HSLSettings, CurvePoint } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
@@ -258,8 +258,7 @@ export function SettingsPanel({
   const [selectedLutIndex, setSelectedLutIndex] = useState<number | null>(null)
   const [selectedXMPIndex, setSelectedXMPIndex] = useState<number | null>(null)
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<"gallery" | "adjust" | "effects">("adjust")
-  const [activePresetCategory, setActivePresetCategory] = useState<string>("all")
+  const [activeTab, setActiveTab] = useState<"gallery" | "adjust" | "effects">("gallery")
   const [editingLutSettings, setEditingLutSettings] = useState(false)
   const [activeCurveChannel, setActiveCurveChannel] = useState<"rgb" | "red" | "green" | "blue">("rgb")
   const [activeHslChannel, setActiveHslChannel] = useState<keyof HSLSettings>("red")
@@ -394,16 +393,6 @@ export function SettingsPanel({
     [photo, onUpdateSettings],
   )
 
-  const filteredPresets = useMemo(() => {
-    if (activePresetCategory === "all") return presets
-    return presets.filter((p) => p.category === activePresetCategory)
-  }, [presets, activePresetCategory])
-
-  const currentPreset = useMemo(() => {
-    if (!selectedPresetId) return null
-    return presets.find((p) => p.id === selectedPresetId) || null
-  }, [selectedPresetId, presets])
-
   const currentLut = useMemo(() => {
     if (selectedLutIndex === null) return null
     return loadedLuts[selectedLutIndex] || null
@@ -422,184 +411,68 @@ export function SettingsPanel({
     )
   }
 
+  const tabs = [
+    { id: "gallery" as const, title: "Presets", icon: Rows3 },
+    { id: "adjust" as const, title: "Adjust", icon: SlidersHorizontal },
+    { id: "effects" as const, title: "Effects", icon: Circle },
+  ]
+  const activeTitle = tabs.find((t) => t.id === activeTab)?.title ?? ""
+
   return (
-    <div className="w-[340px] h-full min-h-0 bg-card border-l border-border flex flex-col">
-      {/* Tab buttons - fixed height, no shrink */}
-      <div className="flex items-center justify-center gap-1 py-3 border-b border-border shrink-0">
-        <button
-          onClick={() => setActiveTab("gallery")}
-          className={cn(
-            "p-2.5 rounded-md transition-colors",
-            activeTab === "gallery"
-              ? "bg-muted text-foreground"
-              : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
-          )}
-          title="LUT Gallery"
-        >
-          <Upload className="w-5 h-5" />
-        </button>
-        <button
-          onClick={() => setActiveTab("adjust")}
-          className={cn(
-            "p-2.5 rounded-md transition-colors",
-            activeTab === "adjust"
-              ? "bg-muted text-foreground"
-              : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
-          )}
-          title="Adjustments"
-        >
-          <Settings2 className="w-5 h-5" />
-        </button>
-        <button
-          onClick={() => setActiveTab("effects")}
-          className={cn(
-            "p-2.5 rounded-md transition-colors",
-            activeTab === "effects"
-              ? "bg-muted text-foreground"
-              : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
-          )}
-          title="Effects"
-        >
-          <Circle className="w-5 h-5" />
-        </button>
+    <div className="w-[340px] h-full min-h-0 bg-card border-l border-border flex">
+      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex items-center justify-between h-14 pl-5 pr-3 shrink-0">
+        <h2 className="text-lg font-semibold tracking-tight text-foreground">{activeTitle}</h2>
+        {activeTab === "gallery" && (
+          <div className="flex items-center gap-1">
+            {onAutoStrengthChange && (
+              <button
+                onClick={() => onAutoStrengthChange(!autoStrength)}
+                className={cn(
+                  "px-2 py-1 rounded text-xs transition-colors",
+                  autoStrength
+                    ? "bg-[#a87c5a]/25 text-[#d9ae8c]"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted",
+                )}
+                title="Pick each preset's strength from the photo itself"
+              >
+                Auto
+              </button>
+            )}
+            {onTogglePresetGrid && (
+              <button
+                onClick={onTogglePresetGrid}
+                className={cn(
+                  "p-1.5 rounded transition-colors",
+                  showPresetGrid
+                    ? "bg-foreground text-background"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted",
+                )}
+                title={showPresetGrid ? "Back to photo" : "Compare all presets on this photo"}
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
-        {/* LUT Tab */}
+        {/* Presets tab */}
         {activeTab === "gallery" && (
-          <div className="py-2">
-            <Section
-              title="Presets"
-              defaultOpen={true}
-              action={
-                onTogglePresetGrid && (
-                  <>
-                  {onAutoStrengthChange && (
-                    <button
-                      onClick={() => onAutoStrengthChange(!autoStrength)}
-                      className={cn(
-                        "px-2 py-1 rounded text-xs transition-colors",
-                        autoStrength
-                          ? "bg-[#a87c5a]/25 text-[#d9ae8c]"
-                          : "text-muted-foreground hover:text-foreground hover:bg-muted",
-                      )}
-                      title="Pick each preset's strength from the photo itself"
-                    >
-                      Auto
-                    </button>
-                  )}
-                  <button
-                    onClick={onTogglePresetGrid}
-                    className={cn(
-                      "flex items-center gap-1 px-2 py-1 rounded text-xs transition-colors",
-                      showPresetGrid
-                        ? "bg-foreground text-background"
-                        : "text-muted-foreground hover:text-foreground hover:bg-muted",
-                    )}
-                    title={showPresetGrid ? "Back to photo" : "Compare all presets on this photo"}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    Grid
-                  </button>
-                  </>
-                )
-              }
-            >
-              {/* Category tabs */}
-              <div className="flex flex-wrap gap-1 mb-3">
-                {categories.map((cat) => (
-                  <button
-                    key={cat.id}
-                    onClick={() => setActivePresetCategory(cat.id)}
-                    className={cn(
-                      "px-2 py-1 text-xs rounded transition-colors",
-                      activePresetCategory === cat.id
-                        ? "bg-foreground text-background"
-                        : "bg-muted text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {cat.name}
-                  </button>
-                ))}
-              </div>
+          <div className="pb-2">
+            <PresetList
+              presets={presets}
+              categories={categories}
+              selectedId={selectedPresetId}
+              settings={photo.settings}
+              onSelect={handleSelectPreset}
+              onChange={(s) => onUpdateSettings(photo.id, s)}
+              onApplyToAll={onApplyPresetToAll}
+              onAutoNow={onAutoStrengthNow}
+            />
 
-              {/* Preset grid */}
-              <div className="grid grid-cols-4 gap-2">
-                {filteredPresets.map((preset) => (
-                  <button
-                    key={preset.id}
-                    onClick={() => handleSelectPreset(preset)}
-                    className={cn(
-                      "aspect-square rounded flex flex-col items-center justify-center text-xs font-medium transition-all relative group",
-                      selectedPresetId === preset.id
-                        ? "bg-foreground text-background ring-2 ring-foreground ring-offset-2 ring-offset-background"
-                        : "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground",
-                    )}
-                    title={preset.description}
-                  >
-                    <span>{preset.name}</span>
-                    {(preset.curves || preset.hsl || preset.splitToning) && (
-                      <span
-                        className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-blue-500"
-                        title="Advanced preset with curves/HSL"
-                      />
-                    )}
-                  </button>
-                ))}
-              </div>
-
-              {currentPreset && (
-                <div className="mt-3 pt-3 border-t border-border">
-                  <div className="mb-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-foreground">{currentPreset.name}</span>
-                      <button
-                        onClick={() => {
-                          setSelectedPresetId(null)
-                          if (photo) {
-                            onUpdateSettings(photo.id, {})
-                          }
-                        }}
-                        className="text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-1">{currentPreset.description}</p>
-                    <div className="flex flex-wrap gap-1 mt-2">
-                      {currentPreset.curves && (
-                        <span className="text-[10px] px-1.5 py-0.5 bg-muted rounded text-muted-foreground">Curves</span>
-                      )}
-                      {currentPreset.hsl && (
-                        <span className="text-[10px] px-1.5 py-0.5 bg-muted rounded text-muted-foreground">HSL</span>
-                      )}
-                      {currentPreset.splitToning && (
-                        <span className="text-[10px] px-1.5 py-0.5 bg-muted rounded text-muted-foreground">
-                          Split Tone
-                        </span>
-                      )}
-                      {currentPreset.adjustments.fade && (
-                        <span className="text-[10px] px-1.5 py-0.5 bg-muted rounded text-muted-foreground">Fade</span>
-                      )}
-                      {currentPreset.adjustments.grain && (
-                        <span className="text-[10px] px-1.5 py-0.5 bg-muted rounded text-muted-foreground">Grain</span>
-                      )}
-                    </div>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => onApplyPresetToAll(currentPreset)}
-                    className="w-full h-7 text-xs"
-                  >
-                    <Check className="w-3 h-3 mr-1" />
-                    Apply to All Photos
-                  </Button>
-                </div>
-              )}
-            </Section>
-
-            <Section title="LUT & XMP Files" defaultOpen={true}>
+            <Section title="Your files" defaultOpen={loadedLuts.length + loadedXMPPresets.length > 0}>
               <label className="cursor-pointer block mb-3">
                 <input
                   type="file"
@@ -849,6 +722,194 @@ export function SettingsPanel({
           )}
         </div>
       </div>
+      </div>
+
+      {/* Vertical tab rail */}
+      <nav className="w-12 shrink-0 border-l border-border flex flex-col items-center gap-1 py-3">
+        {tabs.map(({ id, title, icon: Icon }) => (
+          <button
+            key={id}
+            onClick={() => setActiveTab(id)}
+            className={cn(
+              "w-9 h-9 flex items-center justify-center rounded-md transition-colors",
+              activeTab === id
+                ? "bg-muted text-foreground"
+                : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
+            )}
+            title={title}
+            aria-label={title}
+            aria-pressed={activeTab === id}
+          >
+            <Icon className="w-[18px] h-[18px]" />
+          </button>
+        ))}
+        {onExportCurrent && (
+          <button
+            onClick={onExportCurrent}
+            className="w-9 h-9 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50"
+            title="Export"
+            aria-label="Export"
+          >
+            <Share className="w-[18px] h-[18px]" />
+          </button>
+        )}
+      </nav>
+    </div>
+  )
+}
+
+// ---- Preset list ------------------------------------------------------------
+
+/** Chip colour per group: one hue family per category, shades per preset. */
+const GROUP_HUES = [8, 24, 44, 150, 200, 265, 330, 90]
+
+function chipColor(groupIndex: number, itemIndex: number) {
+  const hue = GROUP_HUES[groupIndex % GROUP_HUES.length]
+  const light = 62 + ((itemIndex * 7) % 15) - 7
+  return `hsl(${hue} 62% ${light}%)`
+}
+
+interface PresetListProps {
+  presets: Preset[]
+  categories: { id: string; name: string }[]
+  selectedId: string | null
+  settings: PhotoSettings
+  onSelect: (preset: Preset) => void
+  onChange: (settings: Partial<PhotoSettings>) => void
+  onApplyToAll: (preset: Preset) => void
+  onAutoNow?: () => void
+}
+
+function PresetList({
+  presets,
+  categories,
+  selectedId,
+  settings,
+  onSelect,
+  onChange,
+  onApplyToAll,
+  onAutoNow,
+}: PresetListProps) {
+  const groups = useMemo(() => {
+    const order = categories.filter((c) => c.id !== "all")
+    const byCat = new Map<string, Preset[]>()
+    for (const p of presets) {
+      const list = byCat.get(p.category) ?? []
+      list.push(p)
+      byCat.set(p.category, list)
+    }
+    const known = order.filter((c) => byCat.has(c.id)).map((c) => ({ ...c, items: byCat.get(c.id)! }))
+    const rest = [...byCat.keys()]
+      .filter((id) => !order.some((c) => c.id === id))
+      .map((id) => ({ id, name: id, items: byCat.get(id)! }))
+    return [...known, ...rest]
+  }, [presets, categories])
+
+  if (!presets.length) {
+    return <p className="px-5 py-6 text-xs text-muted-foreground">No presets yet — add them in the admin.</p>
+  }
+
+  return (
+    <div className="pl-5 pr-3">
+      {groups.map((group, gi) => (
+        <section key={group.id} className="pb-4">
+          {groups.length > 1 && (
+            <h3 className="text-[13px] font-semibold text-foreground pt-1 pb-2">{group.name}</h3>
+          )}
+          <ul className="space-y-1">
+            {group.items.map((preset, i) => {
+              const selected = preset.id === selectedId
+              const color = chipColor(gi, i)
+              return (
+                <li key={preset.id}>
+                  <button
+                    onClick={() => onSelect(preset)}
+                    className="w-full flex items-center gap-3 py-1 text-left group"
+                    title={preset.description}
+                  >
+                    <span
+                      className={cn(
+                        "min-w-[52px] h-[22px] px-2 rounded-full flex items-center justify-center text-[11px] font-bold tracking-wide transition-shadow",
+                        selected ? "ring-2 ring-foreground ring-offset-2 ring-offset-card" : "",
+                      )}
+                      style={{ background: color, color: "#141414" }}
+                    >
+                      {preset.name}
+                    </span>
+                    <span
+                      className={cn(
+                        "flex-1 truncate text-[13px] transition-colors",
+                        selected ? "text-foreground font-medium" : "text-muted-foreground group-hover:text-foreground",
+                      )}
+                    >
+                      {preset.title || preset.name}
+                    </span>
+                  </button>
+                  {selected && (
+                    <PresetControls
+                      preset={preset}
+                      settings={settings}
+                      onChange={onChange}
+                      onApplyToAll={() => onApplyToAll(preset)}
+                      onAutoNow={onAutoNow}
+                    />
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
+  )
+}
+
+function PresetControls({
+  preset,
+  settings,
+  onChange,
+  onApplyToAll,
+  onAutoNow,
+}: {
+  preset: Preset
+  settings: PhotoSettings
+  onChange: (settings: Partial<PhotoSettings>) => void
+  onApplyToAll: () => void
+  onAutoNow?: () => void
+}) {
+  const hasLut = !!preset.lutPath
+  return (
+    <div className="pt-1 pb-3">
+      {hasLut && (
+        <>
+          <SliderRow
+            label="Strength"
+            value={Math.round(settings.lutIntensity)}
+            onChange={(v) => onChange({ lutIntensity: v, lutAuto: false })}
+            min={0}
+          />
+          <div className="flex items-center gap-2 -mt-1 mb-1 pl-[92px]">
+            <span className="flex-1 text-[11px] text-muted-foreground truncate">
+              {settings.lutAuto ? `Auto · ${autoReasonText(settings.lutAutoReason)}` : "Manual"}
+            </span>
+            {onAutoNow && !settings.lutAuto && (
+              <button onClick={onAutoNow} className="text-[11px] text-muted-foreground hover:text-foreground">
+                Auto
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      <SliderRow label="Contrast" value={settings.contrast} onChange={(v) => onChange({ contrast: v })} />
+      <SliderRow label="Color" value={settings.saturation} onChange={(v) => onChange({ saturation: v })} />
+      <SliderRow label="Warmth" value={settings.temperature} onChange={(v) => onChange({ temperature: v })} />
+      <button
+        onClick={onApplyToAll}
+        className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+      >
+        <Check className="w-3 h-3" />
+        Apply to all photos
+      </button>
     </div>
   )
 }
