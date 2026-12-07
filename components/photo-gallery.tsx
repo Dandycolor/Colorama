@@ -76,7 +76,17 @@ export function PhotoGallery({
                   selectedPhotoId === photo.id ? "ring-2 ring-foreground/50" : "opacity-70 hover:opacity-100",
                 )}
               >
-                <img src={photo.url || "/placeholder.svg"} alt={photo.name} className="w-full h-full object-cover" />
+                {photo.thumbUrl ? (
+                  <img
+                    src={photo.thumbUrl}
+                    alt={photo.name}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-muted animate-pulse" />
+                )}
                 <button
                   onClick={(e) => {
                     e.stopPropagation()

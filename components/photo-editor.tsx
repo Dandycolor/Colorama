@@ -7,8 +7,8 @@ import { PhotoPreview } from "./photo-preview"
 import { SettingsPanel } from "./settings-panel"
 import { MobileGallery } from "./mobile-gallery"
 import { MobileSettings } from "./mobile-settings"
-import { processImage } from "@/lib/image-processor"
-import type { LoadedLUT, PhotoSettings } from "@/lib/types"
+import { exportImage } from "@/lib/render/renderer"
+import type { LoadedLUT, Photo, PhotoSettings } from "@/lib/types"
 import { usePresets } from "@/hooks/use-presets"
 import JSZip from "jszip"
 import { useMediaQuery } from "@/hooks/use-media-query"
@@ -18,17 +18,30 @@ interface LoadedXMPPreset {
   settings: Partial<PhotoSettings>
 }
 
+/** Exports are always JPEG, so give the file a matching extension. */
+function exportName(photo: Photo) {
+  return `edited_${photo.name.replace(/\.[^.]+$/, "")}.jpg`
+}
+
+function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = name
+  a.click()
+  // Revoking synchronously can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
 export function PhotoEditor() {
   const {
     photos,
     selectedPhoto,
     selectedPhotoId,
-    globalLut,
     setSelectedPhotoId,
     addPhotos,
     removePhoto,
     updatePhotoSettings,
-    loadLUT,
     applyLUTToAll,
     applyPresetToAll,
     applyPresetToSelected,
@@ -65,51 +78,31 @@ export function PhotoEditor() {
     setLoadedXMPPresets((prev) => prev.filter((_, i) => i !== index))
   }, [])
 
-  const exportPhoto = useCallback(async (photo: typeof selectedPhoto) => {
-    if (!photo) return null
-
-    const processedUrl = await processImage(photo.url, photo.settings)
-
-    const response = await fetch(processedUrl)
-    const blob = await response.blob()
-
-    return { blob, name: photo.name }
-  }, [])
-
   const handleExportCurrent = useCallback(async () => {
     if (!selectedPhoto) return
-
-    const result = await exportPhoto(selectedPhoto)
-    if (!result) return
-
-    const url = URL.createObjectURL(result.blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `edited_${result.name}`
-    a.click()
-    URL.revokeObjectURL(url)
-  }, [selectedPhoto, exportPhoto])
+    try {
+      const blob = await exportImage(selectedPhoto.file, selectedPhoto.settings)
+      downloadBlob(blob, exportName(selectedPhoto))
+    } catch (error) {
+      console.error("Export failed:", error)
+    }
+  }, [selectedPhoto])
 
   const handleExportAll = useCallback(async () => {
     if (photos.length === 0) return
-
     const zip = new JSZip()
-
     for (const photo of photos) {
-      const result = await exportPhoto(photo)
-      if (result) {
-        zip.file(`edited_${result.name}`, result.blob)
+      try {
+        // Full-resolution render happens in the worker, one photo at a time.
+        zip.file(exportName(photo), await exportImage(photo.file, photo.settings))
+      } catch (error) {
+        console.error(`Export failed for ${photo.name}:`, error)
       }
     }
-
-    const content = await zip.generateAsync({ type: "blob" })
-    const url = URL.createObjectURL(content)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = "edited_photos.zip"
-    a.click()
-    URL.revokeObjectURL(url)
-  }, [photos, exportPhoto])
+    // JPEGs are already compressed — storing skips a slow, useless deflate pass.
+    const content = await zip.generateAsync({ type: "blob", compression: "STORE" })
+    downloadBlob(content, "edited_photos.zip")
+  }, [photos])
 
   if (isMobile) {
     return (
@@ -179,7 +172,6 @@ export function PhotoEditor() {
 
       <SettingsPanel
         photo={selectedPhoto}
-        globalLut={globalLut}
         onUpdateSettings={updatePhotoSettings}
         onLoadLUT={handleLoadLUT}
         onLoadXMPPreset={handleLoadXMPPreset}

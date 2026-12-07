@@ -120,10 +120,10 @@ export function MobileSettings({
         const ext = file.name.toLowerCase().split(".").pop()
 
         if (ext === "xmp") {
-          const content = await file.text()
-          const result = parseXMPPreset(content)
-          if (result) {
-            onLoadXMPPreset({ name: file.name.replace(/\.xmp$/i, ""), settings: result })
+          try {
+            onLoadXMPPreset(await parseXMPPreset(file))
+          } catch (error) {
+            console.error("Failed to parse XMP:", error)
           }
         } else if (ext === "cube" || ext === "3dl") {
           try {
@@ -259,7 +259,7 @@ export function MobileSettings({
                       selectedPresetId === preset.id ? "bg-muted ring-1 ring-foreground/30" : "hover:bg-muted/50",
                     )}
                   >
-                    <span className="text-xs font-medium">{preset.id}</span>
+                    <span className="text-xs font-medium">{preset.name}</span>
                     {preset.curves && <div className="w-1.5 h-1.5 rounded-full bg-blue-400" />}
                   </button>
                 ))}

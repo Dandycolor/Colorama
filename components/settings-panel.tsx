@@ -6,7 +6,7 @@ import { useState, useCallback, useMemo } from "react"
 import type { Photo, PhotoSettings, LoadedLUT, HSLSettings, CurvePoint } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 import { parseXMPPreset } from "@/lib/xmp-parser"
-import { parseLUT, parseLUTFromText } from "@/lib/lut-parser"
+import { parseLUT } from "@/lib/lut-parser"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -18,7 +18,6 @@ interface LoadedXMPPreset {
 
 interface SettingsPanelProps {
   photo: Photo | null
-  globalLut?: { data: ImageData; name: string } | null
   onUpdateSettings: (id: string, settings: Partial<PhotoSettings>) => void
   onLoadLUT: (data: ImageData, name: string) => void
   onApplyToAll?: (lutData: ImageData, lutName: string, extendedSettings?: Partial<PhotoSettings>) => void
@@ -207,7 +206,7 @@ export function SettingsPanel({
   onRemoveXMPPreset,
   onApplyToAll,
   onApplyPresetToAll,
-  onApplyXMPToAll,
+  onApplyPresetToSelected,
   presets,
   categories = [{ id: 'all', name: 'All' }],
   onExportAll,
@@ -222,7 +221,6 @@ export function SettingsPanel({
   const [editingLutSettings, setEditingLutSettings] = useState(false)
   const [activeCurveChannel, setActiveCurveChannel] = useState<"rgb" | "red" | "green" | "blue">("rgb")
   const [activeHslChannel, setActiveHslChannel] = useState<keyof HSLSettings>("red")
-  const [currentPresetLutData, setCurrentPresetLutData] = useState<ImageData | null>(null)
 
   const handleFileUpload = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -330,53 +328,16 @@ export function SettingsPanel({
   )
 
   const handleSelectPreset = useCallback(
-    async (preset: Preset) => {
+    (preset: Preset) => {
       if (!photo) return
       setSelectedPresetId(preset.id)
       setSelectedLutIndex(null)
       setSelectedXMPIndex(null)
       setEditingLutSettings(false)
-      setCurrentPresetLutData(null)
-
-      if (preset.lutPath) {
-        try {
-          const response = await fetch(preset.lutPath)
-          const text = await response.text()
-          const result = await parseLUTFromText(text, preset.lutPath)
-          if (result) {
-            setCurrentPresetLutData(result.data)
-            onUpdateSettings(photo.id, {
-              lutData: result.data,
-              lutName: preset.name,
-            })
-          }
-        } catch (error) {
-          console.error("Failed to load LUT preset:", error)
-        }
-        return
-      }
-
-      // Fallback to programmatic settings for non-LUT presets
-      const settings: Partial<PhotoSettings> = {
-        ...preset.adjustments,
-        lutData: undefined,
-        lutName: preset.name,
-      }
-
-      if (preset.curves) {
-        settings.curves = preset.curves
-      }
-      if (preset.hsl) {
-        settings.hsl = preset.hsl
-      }
-      if (preset.splitToning) {
-        settings.splitToning = preset.splitToning
-      }
-
-      onUpdateSettings(photo.id, settings)
-      setCurrentPresetLutData(null)
+      // LUT download + parse is cached per preset, so re-selecting is instant.
+      onApplyPresetToSelected?.(preset)
     },
-    [photo, onUpdateSettings],
+    [photo, onApplyPresetToSelected],
   )
 
   const updateSetting = useCallback(
@@ -546,13 +507,7 @@ export function SettingsPanel({
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() => {
-                      if (currentPreset?.lutPath && currentPresetLutData && onApplyToAll) {
-                        onApplyToAll(currentPresetLutData, currentPreset.name)
-                      } else {
-                        onApplyPresetToAll(currentPreset!)
-                      }
-                    }}
+                    onClick={() => onApplyPresetToAll(currentPreset)}
                     className="w-full h-7 text-xs"
                   >
                     <Check className="w-3 h-3 mr-1" />
@@ -733,8 +688,8 @@ export function SettingsPanel({
               <SliderRow label="Clarity" value={photo.settings.clarity} onChange={(v) => updateSetting("clarity", v)} />
               <SliderRow
                 label="Sharpness"
-                value={photo.settings.sharpness}
-                onChange={(v) => updateSetting("sharpness", v)}
+                value={photo.settings.sharpen}
+                onChange={(v) => updateSetting("sharpen", v)}
                 min={0}
               />
             </Section>

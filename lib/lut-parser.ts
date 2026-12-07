@@ -1,287 +1,118 @@
-export async function parseCubeLUT(file: File): Promise<{ data: ImageData; name: string }> {
-  const text = await file.text()
-  const lines = text.split("\n")
+// Parses .cube and .3dl LUTs into a 2D-unwrapped RGBA table:
+// width = size * size, height = size, pixel (r + b * size, g) = output color.
 
+export interface ParsedLUT {
+  data: ImageData
+  name: string
+}
+
+function readTriplets(text: string): { colors: Float32Array; count: number; size: number; title: string | null; max: number } {
+  const lines = text.split(/\r?\n/)
+  const colors = new Float32Array(lines.length * 3)
+  let count = 0
   let size = 0
-  const colors: number[][] = []
-  let title = file.name.replace(".cube", "").replace(".CUBE", "")
+  let title: string | null = null
+  let max = 0
 
   for (const line of lines) {
     const trimmed = line.trim()
-
+    if (!trimmed || trimmed.startsWith("#")) continue
     if (trimmed.startsWith("TITLE")) {
       title = trimmed.replace("TITLE", "").replace(/"/g, "").trim()
-    } else if (trimmed.startsWith("LUT_3D_SIZE")) {
-      size = Number.parseInt(trimmed.split(" ")[1])
-    } else if (trimmed && !trimmed.startsWith("#") && !trimmed.startsWith("DOMAIN")) {
-      const parts = trimmed.split(/\s+/).map(Number)
-      if (parts.length === 3 && !isNaN(parts[0])) {
-        colors.push(parts)
-      }
+      continue
     }
+    if (trimmed.startsWith("LUT_3D_SIZE")) {
+      size = Number.parseInt(trimmed.split(/\s+/)[1])
+      continue
+    }
+    if (trimmed.startsWith("DOMAIN") || trimmed.startsWith("LUT_1D_SIZE")) continue
+
+    const parts = trimmed.split(/\s+/)
+    if (parts.length !== 3) continue
+    const r = Number(parts[0])
+    const g = Number(parts[1])
+    const b = Number(parts[2])
+    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) continue
+    colors[count * 3] = r
+    colors[count * 3 + 1] = g
+    colors[count * 3 + 2] = b
+    count++
+    if (r > max) max = r
+    if (g > max) max = g
+    if (b > max) max = b
   }
 
-  if (size === 0) size = Math.round(Math.cbrt(colors.length))
+  return { colors, count, size, title, max }
+}
 
-  // Create a 2D representation of the 3D LUT
-  const lutWidth = size * size
-  const lutHeight = size
-  const canvas = document.createElement("canvas")
-  canvas.width = lutWidth
-  canvas.height = lutHeight
-  const ctx = canvas.getContext("2d")!
-  const imageData = ctx.createImageData(lutWidth, lutHeight)
+/**
+ * @param redFastest .cube lists red fastest; .3dl lists blue fastest.
+ * @param scale multiplier that maps source values to 0..255.
+ */
+function buildTable(colors: Float32Array, count: number, size: number, redFastest: boolean, scale: number): ImageData {
+  const width = size * size
+  const image = new ImageData(width, size)
+  const out = image.data
 
   for (let b = 0; b < size; b++) {
     for (let g = 0; g < size; g++) {
       for (let r = 0; r < size; r++) {
-        const index = r + g * size + b * size * size
-        const x = r + b * size
-        const y = g
-        const pixelIndex = (y * lutWidth + x) * 4
-
-        if (colors[index]) {
-          imageData.data[pixelIndex] = Math.round(colors[index][0] * 255)
-          imageData.data[pixelIndex + 1] = Math.round(colors[index][1] * 255)
-          imageData.data[pixelIndex + 2] = Math.round(colors[index][2] * 255)
-          imageData.data[pixelIndex + 3] = 255
-        }
+        const index = redFastest ? r + g * size + b * size * size : r * size * size + g * size + b
+        if (index >= count) continue
+        const p = (g * width + r + b * size) * 4
+        out[p] = Math.round(colors[index * 3] * scale)
+        out[p + 1] = Math.round(colors[index * 3 + 1] * scale)
+        out[p + 2] = Math.round(colors[index * 3 + 2] * scale)
+        out[p + 3] = 255
       }
     }
   }
-
-  return { data: imageData, name: title }
+  return image
 }
 
-export async function parse3DLLUT(file: File): Promise<{ data: ImageData; name: string }> {
-  const text = await file.text()
-  const lines = text.split("\n")
-
-  const colors: number[][] = []
-  const title = file.name.replace(/\.3dl$/i, "")
-  let maxValue = 4095 // Default 12-bit
-
-  for (const line of lines) {
-    const trimmed = line.trim()
-
-    // Skip comments and empty lines
-    if (!trimmed || trimmed.startsWith("#")) continue
-
-    // Check for header line (mesh size definition like "0 64 128 192...")
-    // or data lines (RGB values)
-    const parts = trimmed.split(/\s+/).map(Number)
-
-    if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
-      // RGB data line
-      colors.push(parts)
-      // Track max value to determine bit depth
-      maxValue = Math.max(maxValue, parts[0], parts[1], parts[2])
-    }
+function parseCube(text: string, fileName: string): ParsedLUT {
+  const { colors, count, size: declared, title } = readTriplets(text)
+  const size = declared || Math.round(Math.cbrt(count))
+  return {
+    data: buildTable(colors, count, size, true, 255),
+    name: title || fileName.replace(/\.cube$/i, ""),
   }
-
-  // Determine bit depth from max value
-  let bitDepth = 4095 // 12-bit default
-  if (maxValue <= 255)
-    bitDepth = 255 // 8-bit
-  else if (maxValue <= 1023)
-    bitDepth = 1023 // 10-bit
-  else if (maxValue <= 4095)
-    bitDepth = 4095 // 12-bit
-  else if (maxValue <= 65535) bitDepth = 65535 // 16-bit
-
-  // Calculate LUT size (cube root of color count)
-  const size = Math.round(Math.cbrt(colors.length))
-
-  // Create a 2D representation of the 3D LUT
-  const lutWidth = size * size
-  const lutHeight = size
-  const canvas = document.createElement("canvas")
-  canvas.width = lutWidth
-  canvas.height = lutHeight
-  const ctx = canvas.getContext("2d")!
-  const imageData = ctx.createImageData(lutWidth, lutHeight)
-
-  // We need to match the iteration order with how we read and apply the LUT
-  for (let b = 0; b < size; b++) {
-    for (let g = 0; g < size; g++) {
-      for (let r = 0; r < size; r++) {
-        const index = r * size * size + g * size + b
-        const x = r + b * size
-        const y = g
-        const pixelIndex = (y * lutWidth + x) * 4
-
-        if (colors[index]) {
-          // Normalize to 0-255 range - 3DL stores as R, G, B in each line
-          imageData.data[pixelIndex] = Math.round((colors[index][0] / bitDepth) * 255)
-          imageData.data[pixelIndex + 1] = Math.round((colors[index][1] / bitDepth) * 255)
-          imageData.data[pixelIndex + 2] = Math.round((colors[index][2] / bitDepth) * 255)
-          imageData.data[pixelIndex + 3] = 255
-        }
-      }
-    }
-  }
-
-  return { data: imageData, name: title }
 }
 
-export async function parseLUTFromText(text: string, name: string): Promise<{ data: ImageData; name: string }> {
-  const extension = name.toLowerCase().split(".").pop()
-
-  if (extension === "3dl") {
-    return parse3DLLUTFromText(text, name)
+function parse3DL(text: string, fileName: string): ParsedLUT {
+  const { colors, count, max } = readTriplets(text)
+  // Bit depth from the largest value: 8, 10, 12 (default) or 16 bit.
+  const depth = max <= 255 ? 255 : max <= 1023 ? 1023 : max <= 4095 ? 4095 : 65535
+  const size = Math.round(Math.cbrt(count))
+  return {
+    data: buildTable(colors, count, size, false, 255 / depth),
+    name: fileName.replace(/\.3dl$/i, ""),
   }
-
-  return parseCubeLUTFromText(text, name)
 }
 
-function parseCubeLUTFromText(text: string, name: string): { data: ImageData; name: string } {
-  const lines = text.split("\n")
-
-  let size = 0
-  const colors: number[][] = []
-  let title = name.replace(".cube", "").replace(".CUBE", "")
-
-  for (const line of lines) {
-    const trimmed = line.trim()
-
-    if (trimmed.startsWith("TITLE")) {
-      title = trimmed.replace("TITLE", "").replace(/"/g, "").trim()
-    } else if (trimmed.startsWith("LUT_3D_SIZE")) {
-      size = Number.parseInt(trimmed.split(" ")[1])
-    } else if (trimmed && !trimmed.startsWith("#") && !trimmed.startsWith("DOMAIN")) {
-      const parts = trimmed.split(/\s+/).map(Number)
-      if (parts.length === 3 && !isNaN(parts[0])) {
-        colors.push(parts)
-      }
-    }
-  }
-
-  if (size === 0) size = Math.round(Math.cbrt(colors.length))
-
-  const lutWidth = size * size
-  const lutHeight = size
-  const canvas = document.createElement("canvas")
-  canvas.width = lutWidth
-  canvas.height = lutHeight
-  const ctx = canvas.getContext("2d")!
-  const imageData = ctx.createImageData(lutWidth, lutHeight)
-
-  for (let b = 0; b < size; b++) {
-    for (let g = 0; g < size; g++) {
-      for (let r = 0; r < size; r++) {
-        const index = r + g * size + b * size * size
-        const x = r + b * size
-        const y = g
-        const pixelIndex = (y * lutWidth + x) * 4
-
-        if (colors[index]) {
-          imageData.data[pixelIndex] = Math.round(colors[index][0] * 255)
-          imageData.data[pixelIndex + 1] = Math.round(colors[index][1] * 255)
-          imageData.data[pixelIndex + 2] = Math.round(colors[index][2] * 255)
-          imageData.data[pixelIndex + 3] = 255
-        }
-      }
-    }
-  }
-
-  return { data: imageData, name: title }
+export function parseLUTFromText(text: string, name: string): ParsedLUT {
+  // `name` may be a URL like /api/lut?pathname=presets%2Fluts%2Fx.3dl — the extension is still at the end.
+  return name.toLowerCase().endsWith(".3dl") ? parse3DL(text, name) : parseCube(text, name)
 }
 
-function parse3DLLUTFromText(text: string, name: string): { data: ImageData; name: string } {
-  const lines = text.split("\n")
-
-  const colors: number[][] = []
-  const title = name.replace(/\.3dl$/i, "")
-  let maxValue = 4095
-
-  for (const line of lines) {
-    const trimmed = line.trim()
-
-    if (!trimmed || trimmed.startsWith("#")) continue
-
-    const parts = trimmed.split(/\s+/).map(Number)
-
-    if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
-      colors.push(parts)
-      maxValue = Math.max(maxValue, parts[0], parts[1], parts[2])
-    }
-  }
-
-  let bitDepth = 4095
-  if (maxValue <= 255) bitDepth = 255
-  else if (maxValue <= 1023) bitDepth = 1023
-  else if (maxValue <= 4095) bitDepth = 4095
-  else if (maxValue <= 65535) bitDepth = 65535
-
-  const size = Math.round(Math.cbrt(colors.length))
-
-  const lutWidth = size * size
-  const lutHeight = size
-  const canvas = document.createElement("canvas")
-  canvas.width = lutWidth
-  canvas.height = lutHeight
-  const ctx = canvas.getContext("2d")!
-  const imageData = ctx.createImageData(lutWidth, lutHeight)
-
-  for (let b = 0; b < size; b++) {
-    for (let g = 0; g < size; g++) {
-      for (let r = 0; r < size; r++) {
-        const index = r * size * size + g * size + b
-        const x = r + b * size
-        const y = g
-        const pixelIndex = (y * lutWidth + x) * 4
-
-        if (colors[index]) {
-          imageData.data[pixelIndex] = Math.round((colors[index][0] / bitDepth) * 255)
-          imageData.data[pixelIndex + 1] = Math.round((colors[index][1] / bitDepth) * 255)
-          imageData.data[pixelIndex + 2] = Math.round((colors[index][2] / bitDepth) * 255)
-          imageData.data[pixelIndex + 3] = 255
-        }
-      }
-    }
-  }
-
-  return { data: imageData, name: title }
+export async function parseLUT(file: File): Promise<ParsedLUT> {
+  return parseLUTFromText(await file.text(), file.name)
 }
 
-export async function parseLUT(file: File): Promise<{ data: ImageData; name: string }> {
-  const extension = file.name.toLowerCase().split(".").pop()
+// Preset LUTs are ~1 MB of text; fetch and parse each URL once per session.
+const urlCache = new Map<string, Promise<ParsedLUT>>()
 
-  if (extension === "3dl") {
-    return parse3DLLUT(file)
+export function loadLUTFromUrl(url: string, fileName: string = url): Promise<ParsedLUT> {
+  let cached = urlCache.get(url)
+  if (!cached) {
+    cached = fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error(`LUT request failed: ${res.status}`)
+        return res.text()
+      })
+      .then((text) => parseLUTFromText(text, fileName))
+    cached.catch(() => urlCache.delete(url))
+    urlCache.set(url, cached)
   }
-
-  // Default to CUBE format
-  return parseCubeLUT(file)
-}
-
-export function applyLUT(imageData: ImageData, lutData: ImageData, intensity: number): ImageData {
-  const size = lutData.height
-  const result = new ImageData(new Uint8ClampedArray(imageData.data), imageData.width, imageData.height)
-
-  const factor = intensity / 100
-
-  for (let i = 0; i < result.data.length; i += 4) {
-    const r = result.data[i] / 255
-    const g = result.data[i + 1] / 255
-    const b = result.data[i + 2] / 255
-
-    const rIndex = Math.floor(r * (size - 1))
-    const gIndex = Math.floor(g * (size - 1))
-    const bIndex = Math.floor(b * (size - 1))
-
-    const x = rIndex + bIndex * size
-    const y = gIndex
-    const lutIndex = (y * lutData.width + x) * 4
-
-    const newR = lutData.data[lutIndex]
-    const newG = lutData.data[lutIndex + 1]
-    const newB = lutData.data[lutIndex + 2]
-
-    result.data[i] = Math.round(result.data[i] * (1 - factor) + newR * factor)
-    result.data[i + 1] = Math.round(result.data[i + 1] * (1 - factor) + newG * factor)
-    result.data[i + 2] = Math.round(result.data[i + 2] * (1 - factor) + newB * factor)
-  }
-
-  return result
+  return cached
 }

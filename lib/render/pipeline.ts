@@ -1,0 +1,464 @@
+// Single-pass pixel pipeline shared by the preview worker, export and the
+// main-thread fallback. Pure: no DOM access, so it runs inside a Web Worker.
+//
+// Order (unchanged from the original renderer):
+//   LUT -> curves -> exposure/brightness/contrast -> tone ranges -> WB
+//   -> HSL -> saturation -> vibrance -> split toning -> fade -> grain -> vignette
+//
+// Everything that depends only on settings is precomputed once per frame,
+// and the per-pixel loop allocates nothing.
+
+import type { CurvePoint, HSLSettings, PhotoSettings } from "../types"
+
+/** Settings without the LUT payload — cheap to post to a worker. */
+export type RenderSettings = Omit<PhotoSettings, "lutData">
+
+export interface LutTable {
+  /** RGBA pixels of the 2D-unwrapped 3D LUT (width = size * size, height = size). */
+  data: Uint8ClampedArray
+  size: number
+  width: number
+}
+
+const GRAIN_AMOUNT = 60
+const CURVE_BLEND = 0.35
+
+const DEFAULT_CURVE: readonly CurvePoint[] = [
+  { x: 0, y: 0 },
+  { x: 64, y: 64 },
+  { x: 128, y: 128 },
+  { x: 192, y: 192 },
+  { x: 255, y: 255 },
+]
+
+const HSL_CHANNELS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"] as const
+const HSL_CENTERS = [0, 30, 60, 120, 180, 210, 270, 315]
+
+function isDefaultCurve(points: CurvePoint[] | undefined): boolean {
+  if (!points || points.length !== 5) return true
+  return points.every(
+    (p, i) => Math.abs(p.x - DEFAULT_CURVE[i].x) < 2 && Math.abs(p.y - DEFAULT_CURVE[i].y) < 2,
+  )
+}
+
+function createCurveLUT(points: CurvePoint[]): Uint8Array {
+  const lut = new Uint8Array(256)
+  const sorted = [...points].sort((a, b) => a.x - b.x)
+  for (let i = 0; i < 256; i++) {
+    let p0 = sorted[0]
+    let p1 = sorted[sorted.length - 1]
+    for (let j = 0; j < sorted.length - 1; j++) {
+      if (i >= sorted[j].x && i <= sorted[j + 1].x) {
+        p0 = sorted[j]
+        p1 = sorted[j + 1]
+        break
+      }
+    }
+    if (p1.x === p0.x) {
+      lut[i] = Math.max(0, Math.min(255, p0.y))
+    } else {
+      const t = (i - p0.x) / (p1.x - p0.x)
+      lut[i] = Math.max(0, Math.min(255, Math.round(p0.y + t * (p1.y - p0.y))))
+    }
+  }
+  return lut
+}
+
+/** Hue (0..360) -> HSL channel index, same buckets as before. */
+function channelIndex(hue: number): number {
+  if (hue < 15 || hue >= 345) return 0
+  if (hue < 45) return 1
+  if (hue < 75) return 2
+  if (hue < 165) return 3
+  if (hue < 195) return 4
+  if (hue < 255) return 5
+  if (hue < 285) return 6
+  return 7
+}
+
+// Scratch buffers so the hot loop never allocates tuples.
+const hsl = new Float64Array(3)
+const rgb = new Float64Array(3)
+
+function rgbToHsl(r: number, g: number, b: number) {
+  r /= 255
+  g /= 255
+  b /= 255
+  const max = r > g ? (r > b ? r : b) : g > b ? g : b
+  const min = r < g ? (r < b ? r : b) : g < b ? g : b
+  let h = 0
+  let s = 0
+  const l = (max + min) / 2
+  if (max !== min) {
+    const d = max - min
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6
+    else if (max === g) h = ((b - r) / d + 2) / 6
+    else h = ((r - g) / d + 4) / 6
+  }
+  hsl[0] = h * 360
+  hsl[1] = s * 100
+  hsl[2] = l * 100
+}
+
+function hue2rgb(p: number, q: number, t: number) {
+  if (t < 0) t += 1
+  if (t > 1) t -= 1
+  if (t < 1 / 6) return p + (q - p) * 6 * t
+  if (t < 1 / 2) return q
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6
+  return p
+}
+
+function hslToRgb(h: number, s: number, l: number) {
+  h /= 360
+  s /= 100
+  l /= 100
+  if (s === 0) {
+    rgb[0] = rgb[1] = rgb[2] = Math.round(l * 255)
+    return
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
+  const p = 2 * l - q
+  rgb[0] = Math.round(hue2rgb(p, q, h + 1 / 3) * 255)
+  rgb[1] = Math.round(hue2rgb(p, q, h) * 255)
+  rgb[2] = Math.round(hue2rgb(p, q, h - 1 / 3) * 255)
+}
+
+interface Prepared {
+  identity: boolean
+  lut: LutTable | null
+  lutFactor: number
+  curveR: Float32Array | null
+  curveG: Float32Array | null
+  curveB: Float32Array | null
+  exposure: number
+  brightness: number
+  contrast: number
+  highlights: number
+  shadows: number
+  whites: number
+  blacks: number
+  temperature: number
+  tint: number
+  hslAdj: Float64Array | null // 8 channels x (hue, sat, lum)
+  saturation: number
+  vibrance: number
+  split: RenderSettings["splitToning"] | null
+  fade: number
+  grain: number
+  vignette: number
+}
+
+function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
+  const curves = s.curves
+  let curveR: Float32Array | null = null
+  let curveG: Float32Array | null = null
+  let curveB: Float32Array | null = null
+  if (curves) {
+    const rgbL = isDefaultCurve(curves.rgb) ? null : createCurveLUT(curves.rgb)
+    const rL = isDefaultCurve(curves.red) ? null : createCurveLUT(curves.red)
+    const gL = isDefaultCurve(curves.green) ? null : createCurveLUT(curves.green)
+    const bL = isDefaultCurve(curves.blue) ? null : createCurveLUT(curves.blue)
+    if (rgbL || rL || gL || bL) {
+      const build = (ch: Uint8Array | null) => {
+        const t = new Float32Array(256)
+        for (let v = 0; v < 256; v++) {
+          let c = rgbL ? rgbL[v] : v
+          if (ch) c = ch[c]
+          t[v] = v + (c - v) * CURVE_BLEND
+        }
+        return t
+      }
+      curveR = build(rL)
+      curveG = build(gL)
+      curveB = build(bL)
+    }
+  }
+
+  let hslAdj: Float64Array | null = null
+  if (s.hsl) {
+    const adj = new Float64Array(24)
+    let any = false
+    HSL_CHANNELS.forEach((key, i) => {
+      const a = s.hsl[key as keyof HSLSettings]
+      if (!a) return
+      adj[i * 3] = a.hue
+      adj[i * 3 + 1] = a.saturation
+      adj[i * 3 + 2] = a.luminance
+      if (a.hue || a.saturation || a.luminance) any = true
+    })
+    if (any) hslAdj = adj
+  }
+
+  const st = s.splitToning
+  const split = st && (st.highlightSaturation > 0 || st.shadowSaturation > 0) ? st : null
+
+  const p: Prepared = {
+    identity: false,
+    lut: lut && s.lutIntensity > 0 ? lut : null,
+    lutFactor: s.lutIntensity / 100,
+    curveR,
+    curveG,
+    curveB,
+    exposure: s.exposure ? Math.pow(2, s.exposure / 200) : 1,
+    brightness: (s.brightness / 100) * 15,
+    contrast: (s.contrast + 100) / 100,
+    highlights: s.highlights / 100,
+    shadows: s.shadows / 100,
+    whites: (s.whites || 0) / 100,
+    blacks: (s.blacks || 0) / 100,
+    temperature: s.temperature * 0.1,
+    tint: s.tint * 0.08,
+    hslAdj,
+    saturation: (s.saturation + 100) / 100,
+    vibrance: s.vibrance / 100,
+    split,
+    fade: (s.fade || 0) / 100,
+    grain: s.grain > 0 ? s.grain / 100 : 0,
+    vignette: s.vignette > 0 ? s.vignette / 100 : 0,
+  }
+  p.identity =
+    !p.lut &&
+    !curveR &&
+    !s.exposure &&
+    !s.brightness &&
+    !s.contrast &&
+    !s.highlights &&
+    !s.shadows &&
+    !p.whites &&
+    !p.blacks &&
+    !s.temperature &&
+    !s.tint &&
+    !hslAdj &&
+    !s.saturation &&
+    !s.vibrance &&
+    !split &&
+    p.fade <= 0 &&
+    !p.grain &&
+    !p.vignette
+  return p
+}
+
+/** Applies all adjustments to RGBA pixels in place. */
+export function renderPixels(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  settings: RenderSettings,
+  lut: LutTable | null,
+): void {
+  const p = prepare(settings, lut)
+  if (p.identity) return
+
+  const {
+    lutFactor,
+    curveR,
+    curveG,
+    curveB,
+    exposure,
+    brightness,
+    contrast,
+    highlights,
+    shadows,
+    whites,
+    blacks,
+    temperature,
+    tint,
+    hslAdj,
+    saturation,
+    vibrance,
+    split,
+    fade,
+    grain,
+    vignette,
+  } = p
+  const lutData = p.lut ? p.lut.data : null
+  const lutSize = p.lut ? p.lut.size : 0
+  const lutWidth = p.lut ? p.lut.width : 0
+  const lutScale = (lutSize - 1) / 255
+  const doExposure = settings.exposure !== 0
+  const doBrightness = settings.brightness !== 0
+  const doContrast = settings.contrast !== 0
+  const doHighlights = settings.highlights !== 0
+  const doShadows = settings.shadows !== 0
+  const doTemp = settings.temperature !== 0
+  const doTint = settings.tint !== 0
+  const doSat = settings.saturation !== 0
+  const doVib = settings.vibrance !== 0
+  const fadeAmount = fade * 10
+  const fadeMult = 1 - fade * 0.05
+  const grainAmp = grain * GRAIN_AMOUNT
+
+  const splitMid = split ? 50 + split.balance * 0.25 : 0
+
+  const cx = width / 2
+  const cy = height / 2
+  const vigK = vignette ? (vignette * 0.8) / Math.sqrt(cx * cx + cy * cy) : 0
+
+  let i = 0
+  for (let y = 0; y < height; y++) {
+    const dy2 = (y - cy) * (y - cy)
+    for (let x = 0; x < width; x++, i += 4) {
+      let r = data[i]
+      let g = data[i + 1]
+      let b = data[i + 2]
+
+      if (lutData) {
+        const li = (((g * lutScale) | 0) * lutWidth + ((r * lutScale) | 0) + ((b * lutScale) | 0) * lutSize) * 4
+        r = r + (lutData[li] - r) * lutFactor
+        g = g + (lutData[li + 1] - g) * lutFactor
+        b = b + (lutData[li + 2] - b) * lutFactor
+        // Original renderer stored the LUT result in 8-bit before adjusting.
+        r = Math.round(r)
+        g = Math.round(g)
+        b = Math.round(b)
+      }
+
+      if (curveR) {
+        r = curveR[r]
+        g = curveG![g]
+        b = curveB![b]
+      }
+
+      if (doExposure) {
+        r *= exposure
+        g *= exposure
+        b *= exposure
+      }
+      if (doBrightness) {
+        r += brightness
+        g += brightness
+        b += brightness
+      }
+      if (doContrast) {
+        r = (r - 127.5) * contrast + 127.5
+        g = (g - 127.5) * contrast + 127.5
+        b = (b - 127.5) * contrast + 127.5
+      }
+
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+      if (doHighlights && lum > 128) {
+        const adj = highlights * ((lum - 128) / 127) * 20
+        r += adj
+        g += adj
+        b += adj
+      }
+      if (doShadows && lum < 128) {
+        const adj = shadows * ((128 - lum) / 128) * 20
+        r += adj
+        g += adj
+        b += adj
+      }
+      if (whites !== 0 && lum > 200) {
+        const adj = whites * ((lum - 200) / 55) * 12
+        r += adj
+        g += adj
+        b += adj
+      }
+      if (blacks !== 0 && lum < 55) {
+        const adj = blacks * ((55 - lum) / 55) * 12
+        r += adj
+        g += adj
+        b += adj
+      }
+
+      if (doTemp || doTint) {
+        const strength = lum > 180 ? Math.max(0.2, 1 - (lum - 180) / 75) : 1
+        if (doTemp) {
+          r += temperature * strength
+          b -= temperature * strength
+        }
+        if (doTint) g += tint * strength
+      }
+
+      if (hslAdj) {
+        rgbToHsl(r < 0 ? 0 : r > 255 ? 255 : r, g < 0 ? 0 : g > 255 ? 255 : g, b < 0 ? 0 : b > 255 ? 255 : b)
+        let h = hsl[0]
+        let s = hsl[1]
+        let l = hsl[2]
+        const ch = channelIndex(h)
+        const ah = hslAdj[ch * 3]
+        const as = hslAdj[ch * 3 + 1]
+        const al = hslAdj[ch * 3 + 2]
+        if (ah || as || al) {
+          let dist = Math.abs(h - HSL_CENTERS[ch])
+          if (dist > 180) dist = 360 - dist
+          const influence = Math.max(0, 1 - dist / 45) * 0.3
+          h += ah * influence
+          s = Math.max(0, Math.min(100, s + as * influence))
+          l = Math.max(0, Math.min(100, l + al * influence))
+        }
+        hslToRgb(h, s, l)
+        r = rgb[0]
+        g = rgb[1]
+        b = rgb[2]
+      }
+
+      if (doSat) {
+        const gray = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        r = gray + (r - gray) * saturation
+        g = gray + (g - gray) * saturation
+        b = gray + (b - gray) * saturation
+      }
+
+      if (doVib) {
+        const gray = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        const max = r > g ? (r > b ? r : b) : g > b ? g : b
+        const avg = (r + g + b) / 3
+        const k = 1 + vibrance * (1 - (max - avg) / 128)
+        r = gray + (r - gray) * k
+        g = gray + (g - gray) * k
+        b = gray + (b - gray) * k
+      }
+
+      if (split) {
+        rgbToHsl(r, g, b)
+        const l = hsl[2]
+        const isHighlight = l > splitMid
+        const sat = isHighlight ? split.highlightSaturation : split.shadowSaturation
+        if (sat !== 0) {
+          const maxDist = isHighlight ? 100 - splitMid : splitMid
+          const blend = (Math.abs(l - splitMid) / maxDist) * (sat / 100) * 0.08
+          hslToRgb(isHighlight ? split.highlightHue : split.shadowHue, 50, l)
+          r += (rgb[0] - r) * blend
+          g += (rgb[1] - g) * blend
+          b += (rgb[2] - b) * blend
+        }
+      }
+
+      if (fade > 0) {
+        r = fadeAmount + r * fadeMult
+        g = fadeAmount + g * fadeMult
+        b = fadeAmount + b * fadeMult
+      }
+
+      // Clamp like the old 8-bit store between stages.
+      r = r < 0 ? 0 : r > 255 ? 255 : r
+      g = g < 0 ? 0 : g > 255 ? 255 : g
+      b = b < 0 ? 0 : b > 255 ? 255 : b
+
+      if (grainAmp) {
+        const noise = (Math.random() - 0.5) * grainAmp
+        r = r + noise
+        g = g + noise
+        b = b + noise
+        r = r < 0 ? 0 : r > 255 ? 255 : r
+        g = g < 0 ? 0 : g > 255 ? 255 : g
+        b = b < 0 ? 0 : b > 255 ? 255 : b
+      }
+
+      if (vigK) {
+        const v = 1 - Math.sqrt((x - cx) * (x - cx) + dy2) * vigK
+        r *= v
+        g *= v
+        b *= v
+      }
+
+      data[i] = r
+      data[i + 1] = g
+      data[i + 2] = b
+    }
+  }
+}

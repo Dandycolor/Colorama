@@ -71,11 +71,16 @@ export function MobileGallery({
                     : "opacity-60 hover:opacity-100"
                 )}
               >
-                <img
-                  src={photo.url || "/placeholder.svg"}
-                  alt={photo.name}
-                  className="w-full h-full object-cover"
-                />
+                {photo.thumbUrl ? (
+                  <img
+                    src={photo.thumbUrl}
+                    alt={photo.name}
+                    decoding="async"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-muted animate-pulse" />
+                )}
               </button>
             ))
           )}

@@ -1,0 +1,54 @@
+/// <reference lib="webworker" />
+import { RenderEngine } from "./engine"
+import type { LutTable, RenderSettings } from "./pipeline"
+
+export type WorkerRequest =
+  | { type: "lut"; id: number; lut: LutTable }
+  | { type: "source"; id: string; image: ImageBitmap }
+  | { type: "preview"; seq: number; sourceId: string; settings: RenderSettings; lutId: number | null }
+  | { type: "export"; seq: number; file: Blob; settings: RenderSettings; lutId: number | null; quality: number }
+
+export type WorkerResponse =
+  | { type: "preview"; seq: number; image: ImageBitmap | null }
+  | { type: "export"; seq: number; blob: Blob }
+  | { type: "error"; seq: number; message: string }
+
+const ctx = self as unknown as DedicatedWorkerGlobalScope
+const engine = new RenderEngine((w, h) => new OffscreenCanvas(w, h))
+
+ctx.onmessage = async (e: MessageEvent<WorkerRequest>) => {
+  const msg = e.data
+  try {
+    switch (msg.type) {
+      case "lut":
+        engine.addLut(msg.id, msg.lut)
+        break
+      case "source":
+        engine.setSource(msg.id, msg.image)
+        msg.image.close()
+        break
+      case "preview": {
+        const canvas = engine.renderPreview(msg.sourceId, msg.settings, msg.lutId) as OffscreenCanvas | null
+        const image = canvas ? canvas.transferToImageBitmap() : null
+        const res: WorkerResponse = { type: "preview", seq: msg.seq, image }
+        ctx.postMessage(res, image ? [image] : [])
+        break
+      }
+      case "export": {
+        const blob = await engine.exportImage(msg.file, msg.settings, msg.lutId, msg.quality)
+        ctx.postMessage({ type: "export", seq: msg.seq, blob } satisfies WorkerResponse)
+        break
+      }
+    }
+  } catch (err) {
+    if ("seq" in msg) {
+      ctx.postMessage({
+        type: "error",
+        seq: msg.seq,
+        message: err instanceof Error ? err.message : String(err),
+      } satisfies WorkerResponse)
+    } else {
+      console.error("[render worker]", err)
+    }
+  }
+}

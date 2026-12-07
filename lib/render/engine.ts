@@ -1,0 +1,80 @@
+// Rendering engine used both inside the Web Worker and as a main-thread
+// fallback. Keeps the decoded preview source and parsed LUTs so that each
+// slider move only costs one pass of renderPixels.
+
+import { renderPixels, type LutTable, type RenderSettings } from "./pipeline"
+
+type AnyCanvas = OffscreenCanvas | HTMLCanvasElement
+type Ctx2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
+
+const MAX_LUTS = 16
+
+function ctx2d(canvas: AnyCanvas, readback: boolean): Ctx2D {
+  return canvas.getContext("2d", { willReadFrequently: readback }) as Ctx2D
+}
+
+export class RenderEngine {
+  private luts = new Map<number, LutTable>()
+  private source: { id: string; pixels: Uint8ClampedArray; width: number; height: number } | null = null
+  private output: AnyCanvas | null = null
+  private frame: ImageData | null = null
+
+  constructor(private makeCanvas: (width: number, height: number) => AnyCanvas) {}
+
+  addLut(id: number, lut: LutTable) {
+    this.luts.set(id, lut)
+    if (this.luts.size > MAX_LUTS) {
+      this.luts.delete(this.luts.keys().next().value as number)
+    }
+  }
+
+  private lut(id: number | null): LutTable | null {
+    return id == null ? null : (this.luts.get(id) ?? null)
+  }
+
+  /** Decodes a (pre-scaled) preview image once; later frames reuse its pixels. */
+  setSource(id: string, image: ImageBitmap) {
+    const { width, height } = image
+    const canvas = this.makeCanvas(width, height)
+    const ctx = ctx2d(canvas, true)
+    ctx.drawImage(image, 0, 0)
+    const pixels = ctx.getImageData(0, 0, width, height).data
+    this.source = { id, pixels, width, height }
+    this.output = this.makeCanvas(width, height)
+    this.frame = new ImageData(width, height)
+  }
+
+  /** Renders the current source; returns the canvas holding the frame, or null if the source changed. */
+  renderPreview(sourceId: string, settings: RenderSettings, lutId: number | null): AnyCanvas | null {
+    const src = this.source
+    if (!src || src.id !== sourceId || !this.output || !this.frame) return null
+    const frame = this.frame
+    frame.data.set(src.pixels)
+    renderPixels(frame.data, src.width, src.height, settings, this.lut(lutId))
+    ctx2d(this.output, false).putImageData(frame, 0, 0)
+    return this.output
+  }
+
+  /** Full-resolution render straight to an encoded JPEG. */
+  async exportImage(file: Blob, settings: RenderSettings, lutId: number | null, quality: number): Promise<Blob> {
+    const image = await createImageBitmap(file)
+    const { width, height } = image
+    const canvas = this.makeCanvas(width, height)
+    const ctx = ctx2d(canvas, true)
+    ctx.drawImage(image, 0, 0)
+    image.close()
+    const data = ctx.getImageData(0, 0, width, height)
+    renderPixels(data.data, width, height, settings, this.lut(lutId))
+    ctx.putImageData(data, 0, 0)
+    if ("convertToBlob" in canvas) {
+      return canvas.convertToBlob({ type: "image/jpeg", quality })
+    }
+    return new Promise((resolve, reject) =>
+      (canvas as HTMLCanvasElement).toBlob(
+        (blob) => (blob ? resolve(blob) : reject(new Error("JPEG encoding failed"))),
+        "image/jpeg",
+        quality,
+      ),
+    )
+  }
+}

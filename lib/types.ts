@@ -104,6 +104,8 @@ export interface Photo {
   id: string
   file: File
   url: string
+  /** Small JPEG for the library strip; filled in asynchronously after import. */
+  thumbUrl?: string
   name: string
   settings: PhotoSettings
 }

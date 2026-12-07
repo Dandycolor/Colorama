@@ -1,0 +1,238 @@
+"use client"
+
+// Main-thread client for the render worker. Falls back to running the same
+// engine on the main thread when Workers + OffscreenCanvas are unavailable.
+
+import type { PhotoSettings } from "../types"
+import { RenderEngine } from "./engine"
+import type { LutTable, RenderSettings } from "./pipeline"
+import type { WorkerRequest, WorkerResponse } from "./render.worker"
+
+/** Longest edge of the preview image. The full-size image is only processed on export. */
+export const PREVIEW_MAX_EDGE = 2048
+
+type Frame = ImageBitmap | HTMLCanvasElement | OffscreenCanvas
+
+// ---- LUT identity -------------------------------------------------------
+
+const lutIds = new WeakMap<ImageData, number>()
+let nextLutId = 1
+
+function lutIdFor(lut: ImageData | null): number | null {
+  if (!lut) return null
+  let id = lutIds.get(lut)
+  if (id === undefined) {
+    id = nextLutId++
+    lutIds.set(lut, id)
+  }
+  return id
+}
+
+function toLutTable(lut: ImageData): LutTable {
+  return { data: lut.data, size: lut.height, width: lut.width }
+}
+
+function split(settings: PhotoSettings): { render: RenderSettings; lut: ImageData | null } {
+  const { lutData, ...render } = settings
+  return { render, lut: lutData ?? null }
+}
+
+// ---- Backend selection --------------------------------------------------
+
+function workerSupported(): boolean {
+  if (typeof window === "undefined" || typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") {
+    return false
+  }
+  try {
+    return !!new OffscreenCanvas(1, 1).getContext("2d")
+  } catch {
+    return false
+  }
+}
+
+let worker: Worker | null = null
+let local: RenderEngine | null = null
+const sentLuts = new Set<number>()
+const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+let seq = 0
+
+function getLocal(): RenderEngine {
+  if (!local) {
+    local = new RenderEngine((w, h) => {
+      const c = document.createElement("canvas")
+      c.width = w
+      c.height = h
+      return c
+    })
+  }
+  return local
+}
+
+function failWorker(reason: string) {
+  console.warn("[renderer] worker unavailable, rendering on main thread:", reason)
+  worker?.terminate()
+  worker = null
+  for (const p of pending.values()) p.reject(new Error(reason))
+  pending.clear()
+  sentLuts.clear()
+  currentSource = null
+}
+
+function getWorker(): Worker | null {
+  if (worker) return worker
+  if (local || !workerSupported()) return null
+  try {
+    worker = new Worker(new URL("./render.worker.ts", import.meta.url), { type: "module" })
+  } catch (err) {
+    failWorker(String(err))
+    getLocal()
+    return null
+  }
+  worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
+    const msg = e.data
+    const p = pending.get(msg.seq)
+    if (!p) return
+    pending.delete(msg.seq)
+    if (msg.type === "error") p.reject(new Error(msg.message))
+    else if (msg.type === "preview") p.resolve(msg.image)
+    else p.resolve(msg.blob)
+  }
+  worker.onerror = (e) => {
+    failWorker(e.message || "worker error")
+    getLocal()
+  }
+  return worker
+}
+
+function post(msg: WorkerRequest, transfer: Transferable[] = []) {
+  getWorker()!.postMessage(msg, transfer)
+}
+
+function ensureLut(lut: ImageData | null): number | null {
+  const id = lutIdFor(lut)
+  if (id == null || !lut) return null
+  if (getWorker()) {
+    if (!sentLuts.has(id)) {
+      // Copy so the main-thread ImageData stays intact.
+      post({ type: "lut", id, lut: { ...toLutTable(lut), data: new Uint8ClampedArray(lut.data) } })
+      sentLuts.add(id)
+    }
+  } else {
+    getLocal().addLut(id, toLutTable(lut))
+  }
+  return id
+}
+
+function request<T>(msg: WorkerRequest & { seq: number }, transfer?: Transferable[]): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    pending.set(msg.seq, { resolve: resolve as (v: unknown) => void, reject })
+    post(msg, transfer)
+  })
+}
+
+// ---- Preview ------------------------------------------------------------
+
+let currentSource: string | null = null
+let sourceGeneration = 0
+
+/**
+ * Decodes a photo at preview resolution and hands it to the renderer.
+ * Resolves to the preview size, or null if a newer photo was requested meanwhile.
+ */
+export async function loadPreviewSource(id: string, file: Blob): Promise<{ width: number; height: number } | null> {
+  const generation = ++sourceGeneration
+  const full = await createImageBitmap(file)
+  const scale = Math.min(1, PREVIEW_MAX_EDGE / Math.max(full.width, full.height))
+  let image = full
+  if (scale < 1) {
+    image = await createImageBitmap(full, {
+      resizeWidth: Math.round(full.width * scale),
+      resizeHeight: Math.round(full.height * scale),
+      resizeQuality: "high",
+    })
+    full.close()
+  }
+  if (generation !== sourceGeneration) {
+    image.close()
+    return null
+  }
+  const size = { width: image.width, height: image.height }
+  if (getWorker()) {
+    post({ type: "source", id, image }, [image])
+  } else {
+    getLocal().setSource(id, image)
+    image.close()
+  }
+  currentSource = id
+  return size
+}
+
+/**
+ * Renders frames for the current preview source with at most one frame in
+ * flight: while the worker is busy only the newest settings are kept, so fast
+ * slider drags never queue up stale work.
+ */
+export function createPreviewScheduler(onFrame: (frame: Frame) => void) {
+  let busy = false
+  let next: { sourceId: string; settings: PhotoSettings } | null = null
+  let disposed = false
+
+  const run = async () => {
+    if (!next || disposed) return
+    const job = next
+    next = null
+    busy = true
+    try {
+      const { render, lut } = split(job.settings)
+      const lutId = ensureLut(lut)
+      let frame: Frame | null
+      if (getWorker()) {
+        frame = await request<ImageBitmap | null>({
+          type: "preview",
+          seq: ++seq,
+          sourceId: job.sourceId,
+          settings: render,
+          lutId,
+        })
+      } else {
+        frame = getLocal().renderPreview(job.sourceId, render, lutId) as HTMLCanvasElement | null
+      }
+      if (frame && !disposed) onFrame(frame)
+      else if (frame && "close" in frame) frame.close()
+    } catch (err) {
+      console.error("[renderer] preview failed", err)
+    } finally {
+      busy = false
+      if (next) void run()
+    }
+  }
+
+  return {
+    render(sourceId: string, settings: PhotoSettings) {
+      if (sourceId !== currentSource) return
+      next = { sourceId, settings }
+      if (!busy) void run()
+    },
+    dispose() {
+      disposed = true
+      next = null
+    },
+  }
+}
+
+// ---- Export -------------------------------------------------------------
+
+export async function exportImage(file: Blob, settings: PhotoSettings, quality = 0.95): Promise<Blob> {
+  const { render, lut } = split(settings)
+  const lutId = ensureLut(lut)
+  if (getWorker()) {
+    try {
+      return await request<Blob>({ type: "export", seq: ++seq, file, settings: render, lutId, quality })
+    } catch (err) {
+      if (getWorker()) throw err
+      // Worker died mid-export: retry on the main thread.
+      return exportImage(file, settings, quality)
+    }
+  }
+  return getLocal().exportImage(file, render, lutId, quality)
+}
