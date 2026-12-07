@@ -35,6 +35,7 @@ export async function presetToSettings(preset: Preset): Promise<Partial<PhotoSet
   const lut = preset.lutPath ? await loadLUTFromUrl(preset.lutPath) : null
   const a = preset.adjustments
   return {
+    presetId: preset.id,
     lutData: lut ? lut.data : null,
     lutName: lut ? preset.name : null,
     lutIntensity: preset.intensity ?? 100,

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { ArrowLeft, LogOut, GripVertical, Upload, Zap, Loader2, Search } from 'lucide-react'
+import { ArrowLeft, LogOut, GripVertical, Upload, Zap, Loader2, Search, LayoutGrid, SlidersHorizontal } from 'lucide-react'
 import type { PresetMetadata } from '@/lib/preset-schema'
 import { cn } from '@/lib/utils'
 import {
@@ -21,6 +21,8 @@ import {
 } from '@/components/admin/admin-api'
 import { ImportPanel } from '@/components/admin/import-panel'
 import { PresetEditor } from '@/components/admin/preset-editor'
+import { AdminGallery } from '@/components/admin/admin-gallery'
+import { useTestPhoto } from '@/components/admin/preset-preview'
 
 type Filter = 'all' | 'on' | 'off'
 
@@ -37,6 +39,8 @@ export default function AdminPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const [converting, setConverting] = useState<string | null>(null)
+  const [view, setView] = useState<'gallery' | 'editor'>('gallery')
+  const testPhoto = useTestPhoto()
   const fileInput = useRef<HTMLInputElement>(null)
 
   // Drag state
@@ -252,7 +256,7 @@ export default function AdminPage() {
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
         {/* List */}
-        <section className="lg:w-[460px] lg:border-r border-border flex flex-col min-h-0 shrink-0">
+        <section className="lg:w-[460px] lg:border-r border-border flex flex-col min-h-0 shrink-0 max-h-[45vh] lg:max-h-none">
           <div className="p-3 space-y-2 border-b border-border">
             {error && <div className="p-2 bg-destructive/10 text-destructive rounded text-xs">{error}</div>}
             {legacy.length > 0 && (
@@ -339,7 +343,10 @@ export default function AdminPage() {
                     onDragEnter={() => handleDragEnter(p.id)}
                     onDragEnd={handleDragEnd}
                     onDragOver={(e) => e.preventDefault()}
-                    onClick={() => setSelectedId(p.id)}
+                    onClick={() => {
+                      setSelectedId(p.id)
+                      setView('editor')
+                    }}
                     className={cn(
                       'flex items-center gap-2 px-2 py-2 rounded-md cursor-pointer transition-colors',
                       selectedId === p.id ? 'bg-muted' : 'hover:bg-muted/50',
@@ -375,23 +382,48 @@ export default function AdminPage() {
           </div>
         </section>
 
-        {/* Editor */}
-        <section className="flex-1 min-h-0 overflow-y-auto border-t lg:border-t-0 border-border">
-          {selected ? (
-            <div className="max-w-2xl mx-auto p-4">
-              <PresetEditor
-                preset={selected}
-                categories={categories}
-                saving={saving}
-                onSave={save}
-                onDelete={() => remove(selected)}
-              />
-            </div>
-          ) : (
-            <div className="h-full min-h-[200px] flex items-center justify-center text-sm text-muted-foreground p-6 text-center">
-              Select a preset to preview and tune it.
-            </div>
-          )}
+        {/* Gallery / editor */}
+        <section className="flex-1 min-h-0 flex flex-col border-t lg:border-t-0 border-border">
+          <div className="flex items-center gap-1 px-3 py-2 border-b border-border shrink-0">
+            <button
+              onClick={() => setView('gallery')}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1 rounded text-xs',
+                view === 'gallery' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" /> Gallery
+            </button>
+            <button
+              onClick={() => setView('editor')}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1 rounded text-xs',
+                view === 'editor' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" /> {selected ? selected.shortName : 'Edit'}
+            </button>
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            {view === 'gallery' ? (
+              <AdminGallery presets={visible} photo={testPhoto} onToggle={(p) => toggle(p, p.enabled === false)} />
+            ) : selected ? (
+              <div className="max-w-2xl mx-auto p-4">
+                <PresetEditor
+                  preset={selected}
+                  photo={testPhoto}
+                  categories={categories}
+                  saving={saving}
+                  onSave={save}
+                  onDelete={() => remove(selected)}
+                />
+              </div>
+            ) : (
+              <div className="h-full min-h-[200px] flex items-center justify-center text-sm text-muted-foreground p-6 text-center">
+                Select a preset in the list to preview and tune it.
+              </div>
+            )}
+          </div>
         </section>
       </div>
     </div>

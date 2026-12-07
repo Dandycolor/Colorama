@@ -1,8 +1,8 @@
 "use client"
 
 import type React from "react"
-import { Check, ChevronDown, Settings2, Upload, X, Trash2, Circle } from "lucide-react"
-import { useState, useCallback, useMemo } from "react"
+import { Check, ChevronDown, Settings2, Upload, X, Trash2, Circle, LayoutGrid } from "lucide-react"
+import { useState, useCallback, useMemo, useEffect } from "react"
 import type { Photo, PhotoSettings, LoadedLUT, HSLSettings, CurvePoint } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 import { parseXMPPreset } from "@/lib/xmp-parser"
@@ -34,6 +34,8 @@ interface SettingsPanelProps {
   onApplyXMPToAll?: (index: number) => void
   presets: Preset[]
   categories?: { id: string; name: string }[]
+  showPresetGrid?: boolean
+  onTogglePresetGrid?: () => void
 }
 
 interface SliderRowProps {
@@ -90,17 +92,31 @@ interface SectionProps {
   title: string
   children: React.ReactNode
   defaultOpen?: boolean
+  /** Extra control shown in the header, next to the collapse chevron. */
+  action?: React.ReactNode
 }
 
-function Section({ title, children, defaultOpen = true }: SectionProps) {
+function Section({ title, children, defaultOpen = true, action }: SectionProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen)
 
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen} className="border-b border-border">
-      <CollapsibleTrigger className="flex items-center justify-between w-full py-3 px-4 hover:bg-muted/30 transition-colors">
-        <span className="text-sm font-medium text-foreground">{title}</span>
-        <ChevronDown className={cn("w-4 h-4 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
-      </CollapsibleTrigger>
+      <div className="flex items-center hover:bg-muted/30 transition-colors">
+        <CollapsibleTrigger className="flex items-center justify-between flex-1 py-3 pl-4 pr-2">
+          <span className="text-sm font-medium text-foreground">{title}</span>
+          {!action && (
+            <ChevronDown className={cn("w-4 h-4 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
+          )}
+        </CollapsibleTrigger>
+        {action && (
+          <div className="flex items-center gap-1 pr-3">
+            {action}
+            <CollapsibleTrigger className="p-1">
+              <ChevronDown className={cn("w-4 h-4 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
+            </CollapsibleTrigger>
+          </div>
+        )}
+      </div>
       <CollapsibleContent>
         <div className="px-4 pb-4">{children}</div>
       </CollapsibleContent>
@@ -212,6 +228,8 @@ export function SettingsPanel({
   onExportAll,
   onExportCurrent,
   onResetSettings,
+  showPresetGrid = false,
+  onTogglePresetGrid,
 }: SettingsPanelProps) {
   const [selectedLutIndex, setSelectedLutIndex] = useState<number | null>(null)
   const [selectedXMPIndex, setSelectedXMPIndex] = useState<number | null>(null)
@@ -221,6 +239,10 @@ export function SettingsPanel({
   const [editingLutSettings, setEditingLutSettings] = useState(false)
   const [activeCurveChannel, setActiveCurveChannel] = useState<"rgb" | "red" | "green" | "blue">("rgb")
   const [activeHslChannel, setActiveHslChannel] = useState<keyof HSLSettings>("red")
+
+  // Presets can also be applied from the grid view: follow the photo's preset.
+  const photoPresetId = photo?.settings.presetId ?? null
+  useEffect(() => setSelectedPresetId(photoPresetId), [photoPresetId])
 
   const handleFileUpload = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -422,7 +444,27 @@ export function SettingsPanel({
         {/* LUT Tab */}
         {activeTab === "gallery" && (
           <div className="py-2">
-            <Section title="Presets" defaultOpen={true}>
+            <Section
+              title="Presets"
+              defaultOpen={true}
+              action={
+                onTogglePresetGrid && (
+                  <button
+                    onClick={onTogglePresetGrid}
+                    className={cn(
+                      "flex items-center gap-1 px-2 py-1 rounded text-xs transition-colors",
+                      showPresetGrid
+                        ? "bg-foreground text-background"
+                        : "text-muted-foreground hover:text-foreground hover:bg-muted",
+                    )}
+                    title={showPresetGrid ? "Back to photo" : "Compare all presets on this photo"}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    Grid
+                  </button>
+                )
+              }
+            >
               {/* Category tabs */}
               <div className="flex flex-wrap gap-1 mb-3">
                 {categories.map((cat) => (

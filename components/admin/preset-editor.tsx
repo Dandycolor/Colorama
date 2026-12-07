@@ -9,7 +9,7 @@ import { PRESET_ADJUSTMENTS, type PresetAdjustmentKey, type PresetMetadata } fro
 import { defaultSettings, type PhotoSettings } from "@/lib/types"
 import { apiPresetToInternal } from "@/hooks/use-presets"
 import { presetToSettings } from "@/hooks/use-photo-editor"
-import { PresetPreview } from "./preset-preview"
+import { PresetPreview, type TestPhoto } from "./preset-preview"
 
 function Slider({
   label,
@@ -51,13 +51,14 @@ function Slider({
 
 interface Props {
   preset: PresetMetadata
+  photo: TestPhoto
   categories: string[]
   saving: boolean
   onSave: (fields: Partial<PresetMetadata>) => void
   onDelete: () => void
 }
 
-export function PresetEditor({ preset, categories, saving, onSave, onDelete }: Props) {
+export function PresetEditor({ preset, photo, categories, saving, onSave, onDelete }: Props) {
   const [draft, setDraft] = useState<PresetMetadata>(preset)
   const [settings, setSettings] = useState<PhotoSettings | null>(null)
   const [lutError, setLutError] = useState<string | null>(null)
@@ -98,7 +99,7 @@ export function PresetEditor({ preset, categories, saving, onSave, onDelete }: P
 
   return (
     <div className="flex flex-col gap-4">
-      <PresetPreview settings={settings} busy={!settings && !lutError} />
+      <PresetPreview settings={settings} busy={!settings && !lutError} photo={photo} />
       {lutError && <p className="text-xs text-destructive">LUT: {lutError}</p>}
 
       <div className="flex items-center justify-between">

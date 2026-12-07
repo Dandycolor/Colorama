@@ -4,6 +4,7 @@ import { useCallback, useState } from "react"
 import { usePhotoEditor } from "@/hooks/use-photo-editor"
 import { PhotoGallery } from "./photo-gallery"
 import { PhotoPreview } from "./photo-preview"
+import { EditorPresetGrid } from "./editor-preset-grid"
 import { SettingsPanel } from "./settings-panel"
 import { MobileGallery } from "./mobile-gallery"
 import { MobileSettings } from "./mobile-settings"
@@ -53,6 +54,19 @@ export function PhotoEditor() {
   const { presets, categories } = usePresets()
 
   const isMobile = useMediaQuery("(max-width: 768px)")
+  const [showPresetGrid, setShowPresetGrid] = useState(false)
+  const togglePresetGrid = useCallback(() => setShowPresetGrid((v) => !v), [])
+
+  const presetGrid = (compact?: boolean) => (
+    <EditorPresetGrid
+      photo={selectedPhoto}
+      presets={presets}
+      onApply={applyPresetToSelected}
+      onOriginal={() => selectedPhoto && resetSettings(selectedPhoto.id)}
+      onClose={() => setShowPresetGrid(false)}
+      compact={compact}
+    />
+  )
 
   const handleLoadLUT = useCallback((data: ImageData, name: string) => {
     const loadedLut: LoadedLUT = {
@@ -113,7 +127,10 @@ export function PhotoEditor() {
           <div className="w-6 h-6" />
         </header>
 
-        <div className="h-[35vh] shrink-0 bg-background overflow-hidden">
+        <div className="h-[35vh] shrink-0 bg-background overflow-hidden flex flex-col">
+          {showPresetGrid ? (
+            presetGrid(true)
+          ) : (
           <div className="w-full h-full flex items-center justify-center p-2">
             {selectedPhoto ? (
               <PhotoPreview photo={selectedPhoto} compact />
@@ -121,6 +138,7 @@ export function PhotoEditor() {
               <div className="text-muted-foreground text-sm">Select or add a photo</div>
             )}
           </div>
+          )}
         </div>
 
         {/* Mobile Gallery - fixed height */}
@@ -151,6 +169,8 @@ export function PhotoEditor() {
             onExportAll={handleExportAll}
             presets={presets}
             categories={categories}
+            showPresetGrid={showPresetGrid}
+            onTogglePresetGrid={togglePresetGrid}
           />
         </div>
       </div>
@@ -168,7 +188,7 @@ export function PhotoEditor() {
         onRemovePhoto={removePhoto}
       />
 
-      <PhotoPreview photo={selectedPhoto} />
+      {showPresetGrid ? presetGrid() : <PhotoPreview photo={selectedPhoto} />}
 
       <SettingsPanel
         photo={selectedPhoto}
@@ -187,6 +207,8 @@ export function PhotoEditor() {
         onExportCurrent={handleExportCurrent}
         presets={presets}
         categories={categories}
+        showPresetGrid={showPresetGrid}
+        onTogglePresetGrid={togglePresetGrid}
       />
     </div>
   )

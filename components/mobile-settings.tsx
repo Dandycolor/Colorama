@@ -1,8 +1,8 @@
 "use client"
 
 import type React from "react"
-import { useState, useCallback, useMemo, useRef } from "react"
-import { Upload, Settings2, Circle, Download, ChevronDown, Trash2 } from "lucide-react"
+import { useState, useCallback, useMemo, useRef, useEffect } from "react"
+import { Upload, Settings2, Circle, Download, ChevronDown, Trash2, LayoutGrid } from "lucide-react"
 import type { Photo, PhotoSettings, LoadedLUT } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 import { parseXMPPreset } from "@/lib/xmp-parser"
@@ -32,6 +32,8 @@ interface MobileSettingsProps {
   onExportAll?: () => void // Added Export All handler
   presets: Preset[]
   categories?: { id: string; name: string }[]
+  showPresetGrid?: boolean
+  onTogglePresetGrid?: () => void
 }
 
 type MobileTab = "presets" | "adjust" | "effects"
@@ -96,6 +98,8 @@ export function MobileSettings({
   onExportAll, // Added
   presets,
   categories: categoriesProp = [{ id: 'all', name: 'All' }],
+  showPresetGrid = false,
+  onTogglePresetGrid,
   }: MobileSettingsProps) {
   const [activeTab, setActiveTab] = useState<MobileTab>("presets")
   const [selectedPresetCategory, setSelectedPresetCategory] = useState<string>("all")
@@ -103,6 +107,10 @@ export function MobileSettings({
   const [selectedLutIndex, setSelectedLutIndex] = useState<number | null>(null)
   const [selectedXmpIndex, setSelectedXmpIndex] = useState<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // Presets can also be applied from the grid view: follow the photo's preset.
+  const photoPresetId = photo?.settings.presetId ?? null
+  useEffect(() => setSelectedPresetId(photoPresetId), [photoPresetId])
 
   const filteredPresets = useMemo(() => {
     if (selectedPresetCategory === "all") return presets
@@ -228,7 +236,8 @@ export function MobileSettings({
         {activeTab === "presets" && (
           <div className="py-2">
             {/* Preset categories - horizontal scroll */}
-            <div className="overflow-x-auto scrollbar-hide mb-3">
+            <div className="flex items-center mb-3">
+            <div className="overflow-x-auto scrollbar-hide flex-1">
               <div className="flex gap-1 px-3 min-w-max">
                 {categories.map((cat) => (
                   <button
@@ -245,6 +254,19 @@ export function MobileSettings({
                   </button>
                 ))}
               </div>
+            </div>
+            {onTogglePresetGrid && (
+              <button
+                onClick={onTogglePresetGrid}
+                className={cn(
+                  "mr-3 p-1.5 rounded shrink-0",
+                  showPresetGrid ? "bg-foreground text-background" : "text-muted-foreground",
+                )}
+                title="Compare all presets on this photo"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+            )}
             </div>
 
             {/* Presets - horizontal scroll */}

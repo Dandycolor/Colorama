@@ -6,6 +6,8 @@ export type WorkerRequest =
   | { type: "lut"; id: number; lut: LutTable }
   | { type: "source"; id: string; image: ImageBitmap }
   | { type: "preview"; seq: number; sourceId: string; settings: RenderSettings; lutId: number | null }
+  | { type: "thumb-source"; id: string; image: ImageBitmap }
+  | { type: "thumb"; seq: number; sourceId: string; settings: RenderSettings; lutId: number | null }
   | { type: "export"; seq: number; file: Blob; settings: RenderSettings; lutId: number | null; quality: number }
 
 export type WorkerResponse =
@@ -32,6 +34,16 @@ ctx.onmessage = async (e: MessageEvent<WorkerRequest>) => {
         const image = canvas ? canvas.transferToImageBitmap() : null
         const res: WorkerResponse = { type: "preview", seq: msg.seq, image }
         ctx.postMessage(res, image ? [image] : [])
+        break
+      }
+      case "thumb-source":
+        engine.setThumbSource(msg.id, msg.image)
+        msg.image.close()
+        break
+      case "thumb": {
+        const canvas = engine.renderThumb(msg.sourceId, msg.settings, msg.lutId) as OffscreenCanvas | null
+        const image = canvas ? canvas.transferToImageBitmap() : null
+        ctx.postMessage({ type: "preview", seq: msg.seq, image } satisfies WorkerResponse, image ? [image] : [])
         break
       }
       case "export": {

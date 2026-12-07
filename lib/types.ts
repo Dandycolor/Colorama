@@ -64,6 +64,9 @@ export interface LoadedLUT {
 }
 
 export interface PhotoSettings {
+  /** Preset the current look came from (for highlighting); not used for rendering. */
+  presetId?: string | null
+
   // LUT
   lutData: ImageData | null
   lutName: string | null
@@ -134,6 +137,7 @@ export const defaultSplitToning: SplitToning = {
 }
 
 export const defaultSettings: PhotoSettings = {
+  presetId: null,
   lutData: null,
   lutName: null,
   lutIntensity: 100,

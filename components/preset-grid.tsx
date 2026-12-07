@@ -1,0 +1,177 @@
+"use client"
+
+// Grid of one photo rendered with many presets (VSCO-style contact sheet).
+// Thumbnails render lazily as tiles scroll into view, two at a time, in the
+// render worker; a tile re-renders only when its settingsKey changes.
+
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { Loader2 } from "lucide-react"
+import { cn } from "@/lib/utils"
+import { loadThumbSource, renderThumb } from "@/lib/render/renderer"
+import type { PhotoSettings } from "@/lib/types"
+
+export interface PresetGridItem {
+  id: string
+  label: string
+  sublabel?: string
+  /** Changes whenever the look changes; triggers a re-render of the tile. */
+  settingsKey: string
+  getSettings: () => Promise<PhotoSettings>
+  active?: boolean
+  dimmed?: boolean
+  badge?: string
+}
+
+interface Props {
+  sourceId: string
+  source: Blob | null
+  items: PresetGridItem[]
+  onSelect: (id: string) => void
+  className?: string
+  emptyText?: string
+}
+
+type Limiter = <T>(job: () => Promise<T>) => Promise<T>
+
+function createLimiter(concurrency: number): Limiter {
+  let active = 0
+  const waiting: (() => void)[] = []
+  return async (job) => {
+    if (active >= concurrency) await new Promise<void>((r) => waiting.push(r))
+    active++
+    try {
+      return await job()
+    } finally {
+      active--
+      waiting.shift()?.()
+    }
+  }
+}
+
+const GridContext = createContext<{ sourceId: string; ready: boolean; aspect: number; limit: Limiter } | null>(null)
+
+export function PresetGrid({ sourceId, source, items, onSelect, className, emptyText }: Props) {
+  const [ready, setReady] = useState(false)
+  const [aspect, setAspect] = useState(3 / 4)
+  const limit = useMemo(() => createLimiter(2), [])
+
+  useEffect(() => {
+    if (!source) return
+    let cancelled = false
+    setReady(false)
+    loadThumbSource(sourceId, source)
+      .then((size) => {
+        if (cancelled || !size) return
+        setAspect(size.width / size.height)
+        setReady(true)
+      })
+      .catch((err) => console.error("Failed to decode grid photo:", err))
+    return () => {
+      cancelled = true
+    }
+  }, [sourceId, source])
+
+  const ctx = useMemo(() => ({ sourceId, ready, aspect, limit }), [sourceId, ready, aspect, limit])
+
+  if (!source) {
+    return (
+      <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground p-6">
+        {emptyText ?? "Add a photo to preview presets"}
+      </div>
+    )
+  }
+
+  return (
+    <GridContext.Provider value={ctx}>
+      <div className={cn("grid gap-2 grid-cols-[repeat(auto-fill,minmax(150px,1fr))]", className)}>
+        {items.map((item) => (
+          <Tile key={item.id} item={item} onSelect={onSelect} />
+        ))}
+      </div>
+    </GridContext.Provider>
+  )
+}
+
+function Tile({ item, onSelect }: { item: PresetGridItem; onSelect: (id: string) => void }) {
+  const grid = useContext(GridContext)!
+  const ref = useRef<HTMLButtonElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [visible, setVisible] = useState(false)
+  const [rendered, setRendered] = useState<string | null>(null)
+  const [error, setError] = useState(false)
+  const getSettings = useRef(item.getSettings)
+  getSettings.current = item.getSettings
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), { rootMargin: "300px" })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
+
+  const key = `${grid.sourceId}|${item.settingsKey}`
+  useEffect(() => {
+    if (!visible || !grid.ready || rendered === key) return
+    let cancelled = false
+    void grid.limit(async () => {
+      if (cancelled) return
+      try {
+        const settings = await getSettings.current()
+        if (cancelled) return
+        const bmp = await renderThumb(grid.sourceId, settings)
+        const canvas = canvasRef.current
+        if (bmp && canvas && !cancelled) {
+          canvas.width = bmp.width
+          canvas.height = bmp.height
+          canvas.getContext("2d")!.drawImage(bmp, 0, 0)
+          setRendered(key)
+          setError(false)
+        }
+        bmp?.close()
+      } catch (err) {
+        console.error(`Preview failed for ${item.label}:`, err)
+        if (!cancelled) setError(true)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [visible, grid, key, rendered, item.label])
+
+  return (
+    <button
+      ref={ref}
+      onClick={() => onSelect(item.id)}
+      className={cn(
+        "group relative rounded-md overflow-hidden bg-muted/40 text-left transition-all",
+        item.active ? "ring-2 ring-foreground" : "hover:ring-1 hover:ring-foreground/40",
+      )}
+      title={item.sublabel ? `${item.label} — ${item.sublabel}` : item.label}
+    >
+      <div className="relative w-full" style={{ aspectRatio: grid.aspect }}>
+        <canvas
+          ref={canvasRef}
+          className={cn("absolute inset-0 w-full h-full object-cover transition-opacity", item.dimmed && "opacity-30 grayscale")}
+        />
+        {rendered !== key && !error && (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+          </div>
+        )}
+        {error && (
+          <div className="absolute inset-0 flex items-center justify-center text-[10px] text-destructive">failed</div>
+        )}
+        {item.badge && (
+          <span className="absolute top-1.5 right-1.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-black/70">
+            {item.badge}
+          </span>
+        )}
+      </div>
+      <div className="px-2 py-1.5 flex items-baseline gap-1.5 min-w-0">
+        <span className="text-xs font-mono font-semibold shrink-0">{item.label}</span>
+        {item.sublabel && <span className="text-[10px] text-muted-foreground truncate">{item.sublabel}</span>}
+      </div>
+    </button>
+  )
+}

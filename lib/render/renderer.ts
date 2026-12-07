@@ -76,6 +76,7 @@ function failWorker(reason: string) {
   pending.clear()
   sentLuts.clear()
   currentSource = null
+  thumbSource = null
 }
 
 function getWorker(): Worker | null {
@@ -218,6 +219,59 @@ export function createPreviewScheduler(onFrame: (frame: Frame) => void) {
       next = null
     },
   }
+}
+
+// ---- Thumbnails (preset grids) ------------------------------------------
+
+/** Long edge of preset grid thumbnails. */
+export const THUMB_EDGE = 480
+
+let thumbSource: string | null = null
+let thumbGeneration = 0
+
+async function decodeScaled(file: Blob, edge: number): Promise<ImageBitmap> {
+  const full = await createImageBitmap(file)
+  const scale = Math.min(1, edge / Math.max(full.width, full.height))
+  if (scale >= 1) return full
+  const image = await createImageBitmap(full, {
+    resizeWidth: Math.round(full.width * scale),
+    resizeHeight: Math.round(full.height * scale),
+    resizeQuality: "high",
+  })
+  full.close()
+  return image
+}
+
+/** Decodes the photo that preset thumbnails are rendered from. Null if superseded. */
+export async function loadThumbSource(id: string, file: Blob): Promise<{ width: number; height: number } | null> {
+  const generation = ++thumbGeneration
+  const image = await decodeScaled(file, THUMB_EDGE)
+  if (generation !== thumbGeneration) {
+    image.close()
+    return null
+  }
+  const size = { width: image.width, height: image.height }
+  if (getWorker()) {
+    post({ type: "thumb-source", id, image }, [image])
+  } else {
+    getLocal().setThumbSource(id, image)
+    image.close()
+  }
+  thumbSource = id
+  return size
+}
+
+/** Renders one thumbnail; the caller owns (and should close) the returned bitmap. */
+export async function renderThumb(sourceId: string, settings: PhotoSettings): Promise<ImageBitmap | null> {
+  if (sourceId !== thumbSource) return null
+  const { render, lut } = split(settings)
+  const lutId = ensureLut(lut)
+  if (getWorker()) {
+    return request<ImageBitmap | null>({ type: "thumb", seq: ++seq, sourceId, settings: render, lutId })
+  }
+  const canvas = getLocal().renderThumb(sourceId, render, lutId) as HTMLCanvasElement | null
+  // The engine reuses its canvas, so hand back an independent copy.
+  return canvas ? createImageBitmap(canvas) : null
 }
 
 // ---- Export -------------------------------------------------------------

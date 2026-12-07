@@ -55,6 +55,31 @@ export class RenderEngine {
     return this.output
   }
 
+  // A second, small source for preset thumbnails, so a grid of previews can
+  // render while the main preview keeps its own photo.
+  private thumb: { id: string; pixels: Uint8ClampedArray; width: number; height: number } | null = null
+  private thumbOutput: AnyCanvas | null = null
+  private thumbFrame: ImageData | null = null
+
+  setThumbSource(id: string, image: ImageBitmap) {
+    const { width, height } = image
+    const canvas = this.makeCanvas(width, height)
+    const ctx = ctx2d(canvas, true)
+    ctx.drawImage(image, 0, 0)
+    this.thumb = { id, pixels: ctx.getImageData(0, 0, width, height).data, width, height }
+    this.thumbOutput = this.makeCanvas(width, height)
+    this.thumbFrame = new ImageData(width, height)
+  }
+
+  renderThumb(sourceId: string, settings: RenderSettings, lutId: number | null): AnyCanvas | null {
+    const src = this.thumb
+    if (!src || src.id !== sourceId || !this.thumbOutput || !this.thumbFrame) return null
+    this.thumbFrame.data.set(src.pixels)
+    renderPixels(this.thumbFrame.data, src.width, src.height, settings, this.lut(lutId))
+    ctx2d(this.thumbOutput, false).putImageData(this.thumbFrame, 0, 0)
+    return this.thumbOutput
+  }
+
   /** Full-resolution render straight to an encoded JPEG. */
   async exportImage(file: Blob, settings: RenderSettings, lutId: number | null, quality: number): Promise<Blob> {
     const image = await createImageBitmap(file)
