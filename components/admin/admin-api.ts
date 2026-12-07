@@ -31,8 +31,13 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
     cache: "no-store",
   })
   if (res.status === 401) throw new AuthError("Session expired — log in again")
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`)
+  const data = await res.json().catch(() => null)
+  // Our routes always answer JSON; a bare 403 is Vercel's Security Checkpoint
+  // (browser check), which expires and needs a page reload to pass again.
+  if (res.status === 403 && !data) {
+    throw new Error("Vercel security check expired — reload the page (F5) and try again")
+  }
+  if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`)
   return data as T
 }
 
