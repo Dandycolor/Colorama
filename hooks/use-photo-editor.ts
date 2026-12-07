@@ -1,7 +1,8 @@
 "use client"
 
 import { useState, useCallback, useEffect, useRef } from "react"
-import { type Photo, type PhotoSettings, defaultSettings, defaultCurve, defaultHSL } from "@/lib/types"
+import { type Photo, type PhotoSettings, defaultSettings } from "@/lib/types"
+import { presetSettings } from "@/lib/preset-settings"
 import { loadLUTFromUrl } from "@/lib/lut-parser"
 import type { Preset } from "@/lib/presets"
 import { readExif } from "@/lib/exif"
@@ -30,60 +31,10 @@ async function makeThumbnail(file: File): Promise<string | null> {
   }
 }
 
-/**
- * Settings a preset applies: its LUT (if any) at the preset's strength plus
- * its own adjustments. Like a Lightroom preset, it replaces every tonal
- * setting, so switching presets never stacks the previous one's tweaks.
- */
+/** Settings a preset applies, with its LUT downloaded (cached per session). */
 export async function presetToSettings(preset: Preset): Promise<Partial<PhotoSettings>> {
   const lut = preset.lutPath ? await loadLUTFromUrl(preset.lutPath) : null
-  const a = preset.adjustments
-  return {
-    presetId: preset.id,
-    lutData: lut ? lut.data : null,
-    lutName: lut ? preset.name : null,
-    lutIntensity: preset.intensity ?? 100,
-    lutMaxIntensity: preset.intensity ?? 100,
-    lutAuto: false,
-    lutAutoReason: undefined,
-    exposure: a.exposure ?? 0,
-    contrast: a.contrast ?? 0,
-    highlights: a.highlights ?? 0,
-    shadows: a.shadows ?? 0,
-    whites: a.whites ?? 0,
-    blacks: a.blacks ?? 0,
-    temperature: a.temperature ?? 0,
-    tint: a.tint ?? 0,
-    saturation: a.saturation ?? 0,
-    vibrance: a.vibrance ?? 0,
-    clarity: a.clarity ?? 0,
-    fade: a.fade ?? 0,
-    grain: a.grain ?? 0,
-    vignette: a.vignette ?? 0,
-    curves: {
-      rgb: preset.curves?.rgb ?? [...defaultCurve],
-      red: preset.curves?.red ?? [...defaultCurve],
-      green: preset.curves?.green ?? [...defaultCurve],
-      blue: preset.curves?.blue ?? [...defaultCurve],
-    },
-    hsl: {
-      red: preset.hsl?.red ?? { ...defaultHSL },
-      orange: preset.hsl?.orange ?? { ...defaultHSL },
-      yellow: preset.hsl?.yellow ?? { ...defaultHSL },
-      green: preset.hsl?.green ?? { ...defaultHSL },
-      aqua: preset.hsl?.aqua ?? { ...defaultHSL },
-      blue: preset.hsl?.blue ?? { ...defaultHSL },
-      purple: preset.hsl?.purple ?? { ...defaultHSL },
-      magenta: preset.hsl?.magenta ?? { ...defaultHSL },
-    },
-    splitToning: {
-      highlightHue: preset.splitToning?.highlightHue ?? 0,
-      highlightSaturation: preset.splitToning?.highlightSaturation ?? 0,
-      shadowHue: preset.splitToning?.shadowHue ?? 0,
-      shadowSaturation: preset.splitToning?.shadowSaturation ?? 0,
-      balance: preset.splitToning?.balance ?? 0,
-    },
-  }
+  return presetSettings(preset, lut ? lut.data : null)
 }
 
 /**

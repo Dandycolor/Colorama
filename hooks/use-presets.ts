@@ -1,22 +1,9 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import type { Preset } from '@/lib/presets'
-import type { PresetMetadata } from '@/lib/preset-schema'
 
 // Convert API preset to internal Preset format
-export function apiPresetToInternal(apiPreset: PresetMetadata): Preset {
-  return {
-    id: apiPreset.id,
-    name: apiPreset.shortName,
-    category: apiPreset.category,
-    description: `${apiPreset.name}${apiPreset.description ? ' — ' + apiPreset.description : ''}`,
-    lutPath: apiPreset.lutPath ? `/api/lut?pathname=${encodeURIComponent(apiPreset.lutPath)}` : undefined,
-    intensity: apiPreset.intensity,
-    adjustments: apiPreset.adjustments ?? {},
-    curves: apiPreset.curves,
-    hsl: apiPreset.hsl,
-    splitToning: apiPreset.splitToning,
-  }
-}
+export { apiPresetToPreset as apiPresetToInternal } from '@/lib/preset-convert'
+import { apiPresetToPreset as apiPresetToInternal } from '@/lib/preset-convert'
 
 export function usePresets() {
   const [apiPresets, setApiPresets] = useState<Preset[]>([])

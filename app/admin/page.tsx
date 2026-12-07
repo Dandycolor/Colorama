@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { ArrowLeft, LogOut, GripVertical, Upload, Zap, Loader2, Search, LayoutGrid, SlidersHorizontal } from 'lucide-react'
+import { ArrowLeft, LogOut, GripVertical, Upload, Zap, Loader2, Search, LayoutGrid, SlidersHorizontal, Bot } from 'lucide-react'
 import type { PresetMetadata } from '@/lib/preset-schema'
 import { cn } from '@/lib/utils'
 import {
@@ -23,6 +23,7 @@ import { ImportPanel } from '@/components/admin/import-panel'
 import { PresetEditor } from '@/components/admin/preset-editor'
 import { AdminGallery } from '@/components/admin/admin-gallery'
 import { useTestPhoto } from '@/components/admin/preset-preview'
+import { BotPanel } from '@/components/admin/bot-panel'
 
 type Filter = 'all' | 'on' | 'off'
 
@@ -40,6 +41,7 @@ export default function AdminPage() {
   const [query, setQuery] = useState('')
   const [converting, setConverting] = useState<string | null>(null)
   const [view, setView] = useState<'gallery' | 'editor'>('gallery')
+  const [showBot, setShowBot] = useState(false)
   const testPhoto = useTestPhoto()
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -244,6 +246,10 @@ export default function AdminPage() {
             e.target.value = ''
           }}
         />
+        <Button variant={showBot ? 'secondary' : 'ghost'} size="sm" onClick={() => setShowBot((v) => !v)}>
+          <Bot className="w-4 h-4 sm:mr-2" />
+          <span className="hidden sm:inline">Bot</span>
+        </Button>
         <Button size="sm" onClick={() => fileInput.current?.click()}>
           <Upload className="w-4 h-4 mr-2" />
           Import files
@@ -253,6 +259,7 @@ export default function AdminPage() {
           <span className="hidden sm:inline">Logout</span>
         </Button>
       </header>
+      {showBot && <BotPanel onClose={() => setShowBot(false)} />}
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
         {/* List */}

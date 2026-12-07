@@ -1,0 +1,258 @@
+// Colorama Telegram bot: batch retouch with the presets from the admin.
+//
+// Per-chat settings (preset, auto strength) live in the bot's pinned
+// "settings" message in that chat: its text ends with a machine-readable
+// "#cfg" line and getChat returns it. No database needed.
+
+import { getPublishedPresets } from "../preset-store"
+import type { PresetMetadata } from "../preset-schema"
+import { autoReason } from "./auto-reason"
+import { retouch } from "./retouch"
+import {
+  downloadFile,
+  MAX_DOWNLOAD,
+  sendDocument,
+  tg,
+  type TgCallbackQuery,
+  type TgInlineButton,
+  type TgMessage,
+  type TgUpdate,
+} from "./telegram"
+
+interface ChatConfig {
+  presetId: string | null
+  auto: boolean
+  page: number
+}
+
+const DEFAULT_CONFIG: ChatConfig = { presetId: null, auto: true, page: 0 }
+const PER_ROW = 4
+const ROWS_PER_PAGE = 6
+const PER_PAGE = PER_ROW * ROWS_PER_PAGE
+
+const IMAGE_EXT = /\.(jpe?g|png|webp|tiff?|avif)$/i
+
+// ---- Access -------------------------------------------------------------
+
+function allowedUsers(): Set<string> {
+  const ids = [process.env.ADMIN_TELEGRAM_ID, ...(process.env.BOT_ALLOWED_USERS || "").split(/[,\s]+/)]
+  return new Set(ids.filter((x): x is string => !!x && /^\d+$/.test(x)))
+}
+
+function isAllowed(userId: number | undefined) {
+  if (!userId) return false
+  if (process.env.BOT_PUBLIC === "1") return true
+  return allowedUsers().has(String(userId))
+}
+
+// ---- Settings message ---------------------------------------------------
+
+function parseConfig(text: string | undefined): ChatConfig | null {
+  const line = text?.split("\n").find((l) => l.startsWith("#cfg "))
+  if (!line) return null
+  const cfg: ChatConfig = { ...DEFAULT_CONFIG }
+  for (const part of line.slice(5).split(";")) {
+    const [k, v] = part.split("=")
+    if (k === "p") cfg.presetId = v || null
+    if (k === "a") cfg.auto = v !== "0"
+    if (k === "pg") cfg.page = Math.max(0, Number(v) || 0)
+  }
+  return cfg
+}
+
+async function readConfig(chatId: number): Promise<{ cfg: ChatConfig; messageId: number | null }> {
+  const chat = await tg<{ pinned_message?: TgMessage }>("getChat", { chat_id: chatId })
+  const pinned = chat.pinned_message
+  const cfg = pinned?.from?.is_bot ? parseConfig(pinned.text) : null
+  return cfg ? { cfg, messageId: pinned!.message_id } : { cfg: { ...DEFAULT_CONFIG }, messageId: null }
+}
+
+function settingsView(cfg: ChatConfig, presets: PresetMetadata[]) {
+  const current = presets.find((p) => p.id === cfg.presetId)
+  const pages = Math.max(1, Math.ceil(presets.length / PER_PAGE))
+  const page = Math.min(cfg.page, pages - 1)
+
+  const text = [
+    "🎞 Colorama — настройки",
+    "",
+    `Пресет: ${current ? `${current.shortName} · ${current.name}` : "не выбран"}`,
+    `Сила: ${cfg.auto ? "авто — подбирается под каждое фото" : "как в пресете"}`,
+    "",
+    "Пришли фото — лучше файлом (без сжатия), можно сразу пачкой.",
+    "В подписи к фото можно указать другой пресет и силу: «S2» или «S2 70».",
+    "",
+    `#cfg p=${cfg.presetId ?? ""};a=${cfg.auto ? 1 : 0};pg=${page}`,
+  ].join("\n")
+
+  const slice = presets.slice(page * PER_PAGE, (page + 1) * PER_PAGE)
+  const rows: TgInlineButton[][] = []
+  for (let i = 0; i < slice.length; i += PER_ROW) {
+    rows.push(
+      slice.slice(i, i + PER_ROW).map((p) => ({
+        text: p.id === cfg.presetId ? `✓ ${p.shortName}` : p.shortName,
+        callback_data: `p:${p.id}`.slice(0, 64),
+      })),
+    )
+  }
+  if (pages > 1) {
+    rows.push([
+      { text: "◀", callback_data: `pg:${(page - 1 + pages) % pages}` },
+      { text: `${page + 1}/${pages}`, callback_data: "noop" },
+      { text: "▶", callback_data: `pg:${(page + 1) % pages}` },
+    ])
+  }
+  rows.push([{ text: cfg.auto ? "Авто-сила: вкл ✓" : "Авто-сила: выкл", callback_data: `a:${cfg.auto ? 0 : 1}` }])
+  return { text, reply_markup: { inline_keyboard: rows } }
+}
+
+async function enabledPresets() {
+  return (await getPublishedPresets()).filter((p) => p.enabled !== false)
+}
+
+async function sendSettings(chatId: number, cfg: ChatConfig) {
+  const view = settingsView(cfg, await enabledPresets())
+  const msg = await tg<TgMessage>("sendMessage", { chat_id: chatId, ...view })
+  await tg("pinChatMessage", { chat_id: chatId, message_id: msg.message_id, disable_notification: true }).catch(() => {})
+}
+
+// ---- Handlers -----------------------------------------------------------
+
+async function onCallback(q: TgCallbackQuery) {
+  const msg = q.message
+  if (!msg || !isAllowed(q.from.id)) {
+    await tg("answerCallbackQuery", { callback_query_id: q.id, text: "Нет доступа" })
+    return
+  }
+  const cfg = parseConfig(msg.text) ?? { ...DEFAULT_CONFIG }
+  const [kind, value] = (q.data ?? "").split(/:(.*)/)
+  let toast = ""
+  if (kind === "p") {
+    cfg.presetId = value
+    toast = "Пресет выбран"
+  } else if (kind === "a") {
+    cfg.auto = value === "1"
+    toast = cfg.auto ? "Авто-сила включена" : "Авто-сила выключена"
+  } else if (kind === "pg") {
+    cfg.page = Number(value) || 0
+  } else {
+    await tg("answerCallbackQuery", { callback_query_id: q.id })
+    return
+  }
+  const view = settingsView(cfg, await enabledPresets())
+  await tg("editMessageText", { chat_id: msg.chat.id, message_id: msg.message_id, ...view }).catch((err) => {
+    if (!String(err).includes("not modified")) throw err
+  })
+  // Whatever settings message was tapped becomes the one the bot reads.
+  await tg("pinChatMessage", { chat_id: msg.chat.id, message_id: msg.message_id, disable_notification: true }).catch(() => {})
+  await tg("answerCallbackQuery", { callback_query_id: q.id, text: toast || undefined })
+}
+
+function pickFile(msg: TgMessage): { fileId: string; size?: number; name: string; compressed: boolean } | null {
+  const doc = msg.document
+  if (doc && (doc.mime_type?.startsWith("image/") || IMAGE_EXT.test(doc.file_name ?? ""))) {
+    return { fileId: doc.file_id, size: doc.file_size, name: doc.file_name ?? "photo.jpg", compressed: false }
+  }
+  if (msg.photo?.length) {
+    const largest = msg.photo[msg.photo.length - 1]
+    return { fileId: largest.file_id, size: largest.file_size, name: `photo_${msg.message_id}.jpg`, compressed: true }
+  }
+  return null
+}
+
+/** Caption like "S2" or "s2 70" picks a preset (and manual strength) for this photo only. */
+function captionOverride(caption: string | undefined, presets: PresetMetadata[]) {
+  const m = caption?.trim().match(/^(\S+)(?:\s+(\d{1,3})%?)?$/)
+  if (!m) return null
+  const preset = presets.find((p) => p.shortName.toLowerCase() === m[1].toLowerCase())
+  if (!preset) return null
+  const strength = m[2] !== undefined ? Math.max(0, Math.min(100, Number(m[2]))) : undefined
+  return { preset, strength }
+}
+
+async function onPhoto(msg: TgMessage) {
+  const chatId = msg.chat.id
+  const file = pickFile(msg)
+  if (!file) return
+  const reply = (text: string) =>
+    tg("sendMessage", { chat_id: chatId, text, reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true } })
+
+  if (file.size && file.size > MAX_DOWNLOAD) {
+    await reply("Файл больше 20 МБ — Telegram не отдаёт ботам такие файлы. Пришли JPEG поменьше.")
+    return
+  }
+
+  const [{ cfg }, presets] = await Promise.all([readConfig(chatId), enabledPresets()])
+  const override = captionOverride(msg.caption, presets)
+  const preset = override?.preset ?? presets.find((p) => p.id === cfg.presetId)
+  if (!preset) {
+    await reply("Сначала выбери пресет 👇")
+    await sendSettings(chatId, cfg)
+    return
+  }
+
+  await tg("sendChatAction", { chat_id: chatId, action: "upload_document" }).catch(() => {})
+  const input = await downloadFile(file.fileId)
+  const manual = override?.strength
+  const result = await retouch(
+    input,
+    manual !== undefined ? { ...preset, intensity: manual } : preset,
+    { auto: manual === undefined && cfg.auto },
+  )
+
+  const strengthText =
+    result.strength === null
+      ? ""
+      : manual !== undefined
+        ? ` · сила ${result.strength}%`
+        : cfg.auto
+          ? ` · сила ${result.strength}% (авто${result.autoReason && result.autoReason !== "none" ? `: ${autoReason(result.autoReason)}` : ""})`
+          : ` · сила ${result.strength}%`
+  const hint = file.compressed ? "\nФото пришло сжатым — для полного качества отправляй файлом." : ""
+  const base = file.name.replace(/\.[^.]+$/, "")
+  await sendDocument(chatId, result.jpeg, `${base}_${preset.shortName}.jpg`, {
+    caption: `${preset.shortName}${strengthText}${hint}`,
+    reply_to_message_id: msg.message_id,
+  })
+}
+
+async function onMessage(msg: TgMessage) {
+  const chatId = msg.chat.id
+  if (!isAllowed(msg.from?.id)) {
+    await tg("sendMessage", {
+      chat_id: chatId,
+      text: `Это закрытый бот. Твой Telegram ID: ${msg.from?.id ?? "?"} — передай его владельцу, чтобы получить доступ.`,
+    })
+    return
+  }
+  const text = msg.text?.trim() ?? ""
+  if (/^\/(start|help|settings|presets)\b/.test(text)) {
+    const { cfg } = await readConfig(chatId)
+    await sendSettings(chatId, cfg)
+    return
+  }
+  if (msg.photo || msg.document) {
+    try {
+      await onPhoto(msg)
+    } catch (err) {
+      console.error("Retouch failed", err)
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text: "Не получилось обработать это фото. Поддерживаются JPEG, PNG, WebP и TIFF (HEIC пока нет).",
+        reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true },
+      }).catch(() => {})
+    }
+    return
+  }
+  if (text) {
+    await tg("sendMessage", { chat_id: chatId, text: "Пришли фото или открой настройки: /settings" })
+  }
+}
+
+export async function handleUpdate(update: TgUpdate) {
+  try {
+    if (update.callback_query) await onCallback(update.callback_query)
+    else if (update.message) await onMessage(update.message)
+  } catch (err) {
+    console.error("Bot update failed", update.update_id, err)
+  }
+}
