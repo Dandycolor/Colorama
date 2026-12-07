@@ -29,3 +29,20 @@ export function presetDisplayName(p: Pick<PresetMetadata, "name" | "shortName" |
 export function needsName(p: PresetMetadata): boolean {
   return presetDisplayName(p) !== p.name && !!lutFileLabel(p.lutPath)
 }
+
+/**
+ * Shorter name for tight spots (bot buttons, sheet labels):
+ * "VSCO Cam S - Bright and Clean - S5" (code S5) -> "Bright and Clean",
+ * "VSCO Cam - Alchemy Collection - Q8" -> "Alchemy - Q8".
+ */
+export function compactPresetName(p: Pick<PresetMetadata, "name" | "shortName" | "lutPath">): string {
+  const full = presetDisplayName(p)
+  let short = full
+    .replace(/^VSCO Cam(?: [A-Z]{1,2})?\s*-\s*/i, "")
+    .replace(/ Collection\b/i, "")
+    .trim()
+  // Drop a trailing " - S5" when it just repeats the preset's code.
+  const tail = ` - ${p.shortName}`.toLowerCase()
+  if (short.toLowerCase().endsWith(tail)) short = short.slice(0, -tail.length).trim()
+  return short || full
+}

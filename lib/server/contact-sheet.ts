@@ -8,7 +8,7 @@ import { renderPixels } from "../render/pipeline"
 import { autoStrength } from "../render/auto-strength"
 import { presetSettings } from "../preset-settings"
 import { apiPresetToPreset } from "../preset-convert"
-import { presetDisplayName } from "../preset-names"
+import { compactPresetName } from "../preset-names"
 import { readExif } from "../exif"
 import { defaultSettings, type PhotoSettings } from "../types"
 import type { PresetMetadata } from "../preset-schema"
@@ -97,7 +97,7 @@ export async function renderContactSheets(
       .removeAlpha()
       .png()
       .toBuffer()
-    tiles.push({ image, label: await label(p.shortName, presetDisplayName(p), note) })
+    tiles.push({ image, label: await label(p.shortName, compactPresetName(p), note) })
   }
 
   const sheets: Sheet[] = []

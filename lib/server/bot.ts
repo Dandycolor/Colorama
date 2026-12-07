@@ -6,7 +6,7 @@
 
 import { getPublishedPresets } from "../preset-store"
 import type { PresetMetadata } from "../preset-schema"
-import { presetDisplayName } from "../preset-names"
+import { compactPresetName, presetDisplayName } from "../preset-names"
 import { autoReason } from "./auto-reason"
 import { renderContactSheets } from "./contact-sheet"
 import { retouch } from "./retouch"
@@ -39,7 +39,7 @@ const PER_PAGE = PER_ROW * ROWS_PER_PAGE
 
 /** "7 · Polaroid 690 muted", trimmed to fit a button. */
 function buttonLabel(p: PresetMetadata, selected: boolean) {
-  const name = presetDisplayName(p)
+  const name = compactPresetName(p)
   const text = name === p.shortName ? p.shortName : `${p.shortName} · ${name}`
   const short = text.length > 30 ? `${text.slice(0, 29)}…` : text
   return selected ? `✓ ${short}` : short
@@ -62,11 +62,19 @@ function isAllowed(userId: number | undefined) {
 
 // ---- Settings message ---------------------------------------------------
 
-function parseConfig(text: string | undefined): ChatConfig | null {
-  const line = text?.split("\n").find((l) => l.startsWith("#cfg "))
-  if (!line) return null
+// Settings are stored in an invisible link on the message's first emoji
+// (older messages had a visible "#cfg ..." line; still understood).
+const SITE = `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || "v0-colorama.vercel.app"}`
+const CFG_MARK = "#cfg="
+
+function parseConfig(msg: TgMessage | undefined): ChatConfig | null {
+  let raw: string | null = null
+  const link = msg?.entities?.find((e) => e.type === "text_link" && e.url?.includes(CFG_MARK))
+  if (link?.url) raw = decodeURIComponent(link.url.slice(link.url.indexOf(CFG_MARK) + CFG_MARK.length))
+  else raw = msg?.text?.split("\n").find((l) => l.startsWith("#cfg "))?.slice(5) ?? null
+  if (raw === null) return null
   const cfg: ChatConfig = { ...DEFAULT_CONFIG }
-  for (const part of line.slice(5).split(";")) {
+  for (const part of raw.split(";")) {
     const [k, v] = part.split("=")
     if (k === "p") cfg.presetId = v || null
     if (k === "a") cfg.auto = v !== "0"
@@ -79,7 +87,7 @@ function parseConfig(text: string | undefined): ChatConfig | null {
 async function readConfig(chatId: number): Promise<{ cfg: ChatConfig; messageId: number | null }> {
   const chat = await tg<{ pinned_message?: TgMessage }>("getChat", { chat_id: chatId })
   const pinned = chat.pinned_message
-  const cfg = pinned?.from?.is_bot ? parseConfig(pinned.text) : null
+  const cfg = pinned?.from?.is_bot ? parseConfig(pinned) : null
   return cfg ? { cfg, messageId: pinned!.message_id } : { cfg: { ...DEFAULT_CONFIG }, messageId: null }
 }
 
@@ -97,9 +105,10 @@ function settingsView(cfg: ChatConfig, presets: PresetMetadata[]) {
     "Пришли фото — лучше файлом (без сжатия), можно сразу пачкой.",
     "В подписи к фото можно указать другой пресет и силу: «S2» или «S2 70».",
     "«Превью стилей» покажет все стили на твоём последнем фото.",
-    "",
-    `#cfg p=${cfg.presetId ?? ""};a=${cfg.auto ? 1 : 0};pg=${page};l=${cfg.lastFile ?? ""}`,
   ].join("\n")
+  const raw = `p=${cfg.presetId ?? ""};a=${cfg.auto ? 1 : 0};pg=${page};l=${cfg.lastFile ?? ""}`
+  // The leading "🎞" (2 UTF-16 units) carries the settings as a link.
+  const entities = [{ type: "text_link", offset: 0, length: 2, url: `${SITE}/${CFG_MARK}${encodeURIComponent(raw)}` }]
 
   const slice = presets.slice(page * PER_PAGE, (page + 1) * PER_PAGE)
   const rows: TgInlineButton[][] = []
@@ -122,7 +131,7 @@ function settingsView(cfg: ChatConfig, presets: PresetMetadata[]) {
     { text: "🖼 Превью стилей", callback_data: "sheet" },
     { text: cfg.auto ? "Авто-сила: вкл ✓" : "Авто-сила: выкл", callback_data: `a:${cfg.auto ? 0 : 1}` },
   ])
-  return { text, reply_markup: { inline_keyboard: rows } }
+  return { text, entities, link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: rows } }
 }
 
 async function enabledPresets() {
@@ -193,7 +202,7 @@ async function onCallback(q: TgCallbackQuery) {
   }
   const chatId = msg.chat.id
   // Buttons live on the settings message itself, or on a style sheet (then the pinned settings are used).
-  const own = parseConfig(msg.text)
+  const own = parseConfig(msg)
   const { cfg, messageId } = own ? { cfg: own, messageId: msg.message_id } : await readConfig(chatId)
   const [kind, value] = (q.data ?? "").split(/:(.*)/)
 

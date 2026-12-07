@@ -36,6 +36,7 @@ export interface TgMessage {
   from?: TgUser
   chat: { id: number; type: string }
   text?: string
+  entities?: { type: string; offset: number; length: number; url?: string }[]
   caption?: string
   photo?: TgPhotoSize[]
   document?: TgDocument
