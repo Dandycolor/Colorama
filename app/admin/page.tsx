@@ -24,6 +24,7 @@ import { PresetEditor } from '@/components/admin/preset-editor'
 import { AdminGallery } from '@/components/admin/admin-gallery'
 import { useTestPhoto } from '@/components/admin/preset-preview'
 import { BotPanel } from '@/components/admin/bot-panel'
+import { needsName, presetDisplayName } from '@/lib/preset-names'
 
 type Filter = 'all' | 'on' | 'off'
 
@@ -107,6 +108,7 @@ export default function AdminPage() {
 
   const selected = presets.find((p) => p.id === selectedId) ?? null
   const legacy = presets.filter((p) => p.lutPath && !isCompactLUT(p))
+  const unnamed = presets.filter(needsName)
   const enabledCount = presets.filter((p) => p.enabled !== false).length
 
   const handleLogout = () => {
@@ -275,6 +277,24 @@ export default function AdminPage() {
                 <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={convertAll} disabled={!!converting}>
                   {converting ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Zap className="w-3 h-3 mr-1" />}
                   Optimize
+                </Button>
+              </div>
+            )}
+            {unnamed.length > 0 && (
+              <div className="flex items-center gap-2 p-2 rounded bg-muted/50 text-xs">
+                <span className="flex-1">
+                  {unnamed.length} preset{unnamed.length > 1 ? 's have' : ' has'} only a number as a name (e.g. “
+                  {unnamed[0].name}” → “{presetDisplayName(unnamed[0])}”).
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 text-xs"
+                  onClick={() =>
+                    mutate(() => adminApi.updateEach(unnamed.map((p) => ({ id: p.id, fields: { name: presetDisplayName(p) } }))))
+                  }
+                >
+                  Name from LUT files
                 </Button>
               </div>
             )}

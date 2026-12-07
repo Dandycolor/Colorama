@@ -43,6 +43,8 @@ export const adminApi = {
   create: (presets: Partial<PresetMetadata>[]) => call<ListResponse>("POST", "/api/admin/presets", { presets }),
   update: (id: string, fields: Partial<PresetMetadata>) =>
     call<ListResponse>("PATCH", "/api/admin/presets", { id, ...fields }),
+  updateEach: (updates: { id: string; fields: Partial<PresetMetadata> }[]) =>
+    call<ListResponse>("PATCH", "/api/admin/presets", { updates }),
   updateMany: (ids: string[], fields: Partial<PresetMetadata>) =>
     call<ListResponse>("PATCH", "/api/admin/presets", { ids, fields }),
   reorder: (order: string[]) => call<ListResponse>("PUT", "/api/admin/presets", { order }),

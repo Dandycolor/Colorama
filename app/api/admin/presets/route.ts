@@ -62,11 +62,26 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// PATCH - edit one preset: { id, ...fields }, or several at once: { ids: [...], fields: {...} }
+// PATCH - edit one preset: { id, ...fields }; several with the same fields: { ids, fields };
+// or several with their own fields: { updates: [{ id, fields }] } (one write either way)
 export async function PATCH(request: NextRequest) {
   if (!authorized(request)) return unauthorized()
   try {
     const body = await request.json()
+    if (Array.isArray(body?.updates)) {
+      const byId = new Map<string, Record<string, unknown>>(
+        body.updates.filter((u: { id?: unknown }) => typeof u?.id === 'string').map((u: { id: string; fields?: Record<string, unknown> }) => [u.id, u.fields ?? {}]),
+      )
+      const presets = await updatePresets((list) =>
+        list.map((p) => {
+          const input = byId.get(p.id)
+          if (!input) return p
+          const { lutPath: _lutPath, ...fields } = sanitizePresetFields(input, p)
+          return { ...p, ...fields }
+        }),
+      )
+      return NextResponse.json({ presets })
+    }
     if (Array.isArray(body?.ids)) {
       const ids = new Set<string>(body.ids)
       const presets = await updatePresets((list) =>

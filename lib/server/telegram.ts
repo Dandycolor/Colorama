@@ -96,6 +96,21 @@ export async function sendDocument(
   if (!data.ok) throw new Error(`Telegram sendDocument: ${data.description ?? res.status}`)
 }
 
+export async function sendPhoto(
+  chatId: number,
+  file: Buffer,
+  extra: { caption?: string; reply_markup?: { inline_keyboard: TgInlineButton[][] } } = {},
+) {
+  const form = new FormData()
+  form.append("chat_id", String(chatId))
+  form.append("photo", new Blob([file as BlobPart], { type: "image/jpeg" }), "styles.jpg")
+  if (extra.caption) form.append("caption", extra.caption)
+  if (extra.reply_markup) form.append("reply_markup", JSON.stringify(extra.reply_markup))
+  const res = await fetch(`${API}/sendPhoto`, { method: "POST", body: form })
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string }
+  if (!data.ok) throw new Error(`Telegram sendPhoto: ${data.description ?? res.status}`)
+}
+
 /** Bots may download files up to 20 MB. */
 export const MAX_DOWNLOAD = 20 * 1024 * 1024
 

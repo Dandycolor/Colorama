@@ -6,12 +6,17 @@
 
 import { getPublishedPresets } from "../preset-store"
 import type { PresetMetadata } from "../preset-schema"
+import { presetDisplayName } from "../preset-names"
 import { autoReason } from "./auto-reason"
+import { renderContactSheets } from "./contact-sheet"
 import { retouch } from "./retouch"
+import fs from "fs/promises"
+import path from "path"
 import {
   downloadFile,
   MAX_DOWNLOAD,
   sendDocument,
+  sendPhoto,
   tg,
   type TgCallbackQuery,
   type TgInlineButton,
@@ -23,12 +28,22 @@ interface ChatConfig {
   presetId: string | null
   auto: boolean
   page: number
+  /** file_id of the last photo sent, for style previews. */
+  lastFile: string | null
 }
 
-const DEFAULT_CONFIG: ChatConfig = { presetId: null, auto: true, page: 0 }
-const PER_ROW = 4
+const DEFAULT_CONFIG: ChatConfig = { presetId: null, auto: true, page: 0, lastFile: null }
+const PER_ROW = 2
 const ROWS_PER_PAGE = 6
 const PER_PAGE = PER_ROW * ROWS_PER_PAGE
+
+/** "7 · Polaroid 690 muted", trimmed to fit a button. */
+function buttonLabel(p: PresetMetadata, selected: boolean) {
+  const name = presetDisplayName(p)
+  const text = name === p.shortName ? p.shortName : `${p.shortName} · ${name}`
+  const short = text.length > 30 ? `${text.slice(0, 29)}…` : text
+  return selected ? `✓ ${short}` : short
+}
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|tiff?|avif)$/i
 
@@ -56,6 +71,7 @@ function parseConfig(text: string | undefined): ChatConfig | null {
     if (k === "p") cfg.presetId = v || null
     if (k === "a") cfg.auto = v !== "0"
     if (k === "pg") cfg.page = Math.max(0, Number(v) || 0)
+    if (k === "l") cfg.lastFile = v || null
   }
   return cfg
 }
@@ -75,13 +91,14 @@ function settingsView(cfg: ChatConfig, presets: PresetMetadata[]) {
   const text = [
     "🎞 Colorama — настройки",
     "",
-    `Пресет: ${current ? `${current.shortName} · ${current.name}` : "не выбран"}`,
+    `Пресет: ${current ? `${current.shortName} · ${presetDisplayName(current)}` : "не выбран"}`,
     `Сила: ${cfg.auto ? "авто — подбирается под каждое фото" : "как в пресете"}`,
     "",
     "Пришли фото — лучше файлом (без сжатия), можно сразу пачкой.",
     "В подписи к фото можно указать другой пресет и силу: «S2» или «S2 70».",
+    "«Превью стилей» покажет все стили на твоём последнем фото.",
     "",
-    `#cfg p=${cfg.presetId ?? ""};a=${cfg.auto ? 1 : 0};pg=${page}`,
+    `#cfg p=${cfg.presetId ?? ""};a=${cfg.auto ? 1 : 0};pg=${page};l=${cfg.lastFile ?? ""}`,
   ].join("\n")
 
   const slice = presets.slice(page * PER_PAGE, (page + 1) * PER_PAGE)
@@ -89,7 +106,7 @@ function settingsView(cfg: ChatConfig, presets: PresetMetadata[]) {
   for (let i = 0; i < slice.length; i += PER_ROW) {
     rows.push(
       slice.slice(i, i + PER_ROW).map((p) => ({
-        text: p.id === cfg.presetId ? `✓ ${p.shortName}` : p.shortName,
+        text: buttonLabel(p, p.id === cfg.presetId),
         callback_data: `p:${p.id}`.slice(0, 64),
       })),
     )
@@ -101,7 +118,10 @@ function settingsView(cfg: ChatConfig, presets: PresetMetadata[]) {
       { text: "▶", callback_data: `pg:${(page + 1) % pages}` },
     ])
   }
-  rows.push([{ text: cfg.auto ? "Авто-сила: вкл ✓" : "Авто-сила: выкл", callback_data: `a:${cfg.auto ? 0 : 1}` }])
+  rows.push([
+    { text: "🖼 Превью стилей", callback_data: "sheet" },
+    { text: cfg.auto ? "Авто-сила: вкл ✓" : "Авто-сила: выкл", callback_data: `a:${cfg.auto ? 0 : 1}` },
+  ])
   return { text, reply_markup: { inline_keyboard: rows } }
 }
 
@@ -117,18 +137,82 @@ async function sendSettings(chatId: number, cfg: ChatConfig) {
 
 // ---- Handlers -----------------------------------------------------------
 
+/** Saves settings into the pinned settings message (or posts a new one). */
+async function saveConfig(chatId: number, cfg: ChatConfig, messageId: number | null) {
+  const view = settingsView(cfg, await enabledPresets())
+  if (messageId) {
+    try {
+      await tg("editMessageText", { chat_id: chatId, message_id: messageId, ...view })
+      return
+    } catch (err) {
+      if (String(err).includes("not modified")) return
+      // Message gone or too old to edit: fall through and post a fresh one.
+    }
+  }
+  await sendSettings(chatId, cfg)
+}
+
+const TEST_PHOTO = path.join(process.cwd(), "public/test-photo.webp")
+
+/** Contact sheets of all styles on the chat's last photo (or the bundled sample). */
+async function sendStyleSheets(chatId: number, cfg: ChatConfig) {
+  await tg("sendChatAction", { chat_id: chatId, action: "upload_photo" }).catch(() => {})
+  let input: Buffer | null = null
+  if (cfg.lastFile) input = await downloadFile(cfg.lastFile).catch(() => null)
+  const sample = !input
+  if (!input) input = await fs.readFile(TEST_PHOTO)
+
+  const presets = await enabledPresets()
+  const sheets = await renderContactSheets(input, presets, { auto: cfg.auto })
+  for (const [i, sheet] of sheets.entries()) {
+    const keyboard: TgInlineButton[][] = []
+    for (let j = 0; j < sheet.presets.length; j += 3) {
+      keyboard.push(
+        sheet.presets.slice(j, j + 3).map((p) => ({
+          text: p.id === cfg.presetId ? `✓ ${p.shortName}` : p.shortName,
+          callback_data: `p:${p.id}`.slice(0, 64),
+        })),
+      )
+    }
+    const from = i * 12 + 1
+    await sendPhoto(chatId, sheet.jpeg, {
+      caption:
+        `Стили ${from}–${from + sheet.presets.length - 1} из ${presets.length}` +
+        (sample ? " · на примере (пришли своё фото, чтобы увидеть на нём)" : " · на твоём последнем фото") +
+        "\nНажми код, чтобы выбрать стиль.",
+      reply_markup: { inline_keyboard: keyboard },
+    })
+  }
+}
+
 async function onCallback(q: TgCallbackQuery) {
   const msg = q.message
   if (!msg || !isAllowed(q.from.id)) {
     await tg("answerCallbackQuery", { callback_query_id: q.id, text: "Нет доступа" })
     return
   }
-  const cfg = parseConfig(msg.text) ?? { ...DEFAULT_CONFIG }
+  const chatId = msg.chat.id
+  // Buttons live on the settings message itself, or on a style sheet (then the pinned settings are used).
+  const own = parseConfig(msg.text)
+  const { cfg, messageId } = own ? { cfg: own, messageId: msg.message_id } : await readConfig(chatId)
   const [kind, value] = (q.data ?? "").split(/:(.*)/)
+
+  if (kind === "sheet") {
+    await tg("answerCallbackQuery", { callback_query_id: q.id, text: "Готовлю превью…" })
+    try {
+      await sendStyleSheets(chatId, cfg)
+    } catch (err) {
+      console.error("Style sheet failed", err)
+      await tg("sendMessage", { chat_id: chatId, text: "Не получилось собрать превью стилей." }).catch(() => {})
+    }
+    return
+  }
+
   let toast = ""
   if (kind === "p") {
     cfg.presetId = value
-    toast = "Пресет выбран"
+    const p = (await enabledPresets()).find((x) => x.id === value)
+    toast = p ? `Выбран ${p.shortName} · ${presetDisplayName(p)}` : "Пресет выбран"
   } else if (kind === "a") {
     cfg.auto = value === "1"
     toast = cfg.auto ? "Авто-сила включена" : "Авто-сила выключена"
@@ -138,13 +222,12 @@ async function onCallback(q: TgCallbackQuery) {
     await tg("answerCallbackQuery", { callback_query_id: q.id })
     return
   }
-  const view = settingsView(cfg, await enabledPresets())
-  await tg("editMessageText", { chat_id: msg.chat.id, message_id: msg.message_id, ...view }).catch((err) => {
-    if (!String(err).includes("not modified")) throw err
-  })
-  // Whatever settings message was tapped becomes the one the bot reads.
-  await tg("pinChatMessage", { chat_id: msg.chat.id, message_id: msg.message_id, disable_notification: true }).catch(() => {})
-  await tg("answerCallbackQuery", { callback_query_id: q.id, text: toast || undefined })
+  await saveConfig(chatId, cfg, messageId)
+  if (messageId) {
+    // Whatever settings message was tapped becomes the one the bot reads.
+    await tg("pinChatMessage", { chat_id: chatId, message_id: messageId, disable_notification: true }).catch(() => {})
+  }
+  await tg("answerCallbackQuery", { callback_query_id: q.id, text: toast.slice(0, 190) || undefined })
 }
 
 function pickFile(msg: TgMessage): { fileId: string; size?: number; name: string; compressed: boolean } | null {
@@ -181,7 +264,7 @@ async function onPhoto(msg: TgMessage) {
     return
   }
 
-  const [{ cfg }, presets] = await Promise.all([readConfig(chatId), enabledPresets()])
+  const [{ cfg, messageId }, presets] = await Promise.all([readConfig(chatId), enabledPresets()])
   const override = captionOverride(msg.caption, presets)
   const preset = override?.preset ?? presets.find((p) => p.id === cfg.presetId)
   if (!preset) {
@@ -209,10 +292,15 @@ async function onPhoto(msg: TgMessage) {
           : ` · сила ${result.strength}%`
   const hint = file.compressed ? "\nФото пришло сжатым — для полного качества отправляй файлом." : ""
   const base = file.name.replace(/\.[^.]+$/, "")
+  const name = presetDisplayName(preset)
   await sendDocument(chatId, result.jpeg, `${base}_${preset.shortName}.jpg`, {
-    caption: `${preset.shortName}${strengthText}${hint}`,
+    caption: `${preset.shortName}${name !== preset.shortName ? ` · ${name}` : ""}${strengthText}${hint}`,
     reply_to_message_id: msg.message_id,
   })
+  // Remember it for "Превью стилей".
+  if (messageId && cfg.lastFile !== file.fileId) {
+    await saveConfig(chatId, { ...cfg, lastFile: file.fileId }, messageId).catch(() => {})
+  }
 }
 
 async function onMessage(msg: TgMessage) {
