@@ -1,0 +1,36 @@
+// Preset type definition — all presets are managed via Admin Panel
+import type { ToneCurves, HSLSettings, SplitToning } from "./types"
+
+export interface Preset {
+  id: string
+  name: string
+  category: string
+  description: string
+  lutPath?: string
+  adjustments: {
+    exposure?: number
+    contrast?: number
+    highlights?: number
+    shadows?: number
+    whites?: number
+    blacks?: number
+    temperature?: number
+    tint?: number
+    saturation?: number
+    vibrance?: number
+    clarity?: number
+    fade?: number
+    grain?: number
+    vignette?: number
+  }
+  curves?: Partial<ToneCurves>
+  hsl?: Partial<HSLSettings>
+  splitToning?: Partial<SplitToning>
+}
+
+// No built-in presets — all presets are uploaded via Admin Panel
+export const presets: Preset[] = []
+
+export const presetCategories = [
+  { id: "all", name: "All" },
+]

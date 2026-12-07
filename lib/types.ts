@@ -1,0 +1,174 @@
+// Curve point for tone curves
+export interface CurvePoint {
+  x: number // 0-255 input
+  y: number // 0-255 output
+}
+
+// HSL adjustment for individual color channel
+export interface HSLAdjustment {
+  hue: number // -180 to 180
+  saturation: number // -100 to 100
+  luminance: number // -100 to 100
+}
+
+// Split toning settings
+export interface SplitToning {
+  highlightHue: number // 0-360
+  highlightSaturation: number // 0-100
+  shadowHue: number // 0-360
+  shadowSaturation: number // 0-100
+  balance: number // -100 to 100 (negative = more shadow, positive = more highlight)
+}
+
+// Tone curve with RGB channels
+export interface ToneCurves {
+  rgb: CurvePoint[] // Master curve
+  red: CurvePoint[]
+  green: CurvePoint[]
+  blue: CurvePoint[]
+}
+
+// HSL adjustments for 8 color channels
+export interface HSLSettings {
+  red: HSLAdjustment
+  orange: HSLAdjustment
+  yellow: HSLAdjustment
+  green: HSLAdjustment
+  aqua: HSLAdjustment
+  blue: HSLAdjustment
+  purple: HSLAdjustment
+  magenta: HSLAdjustment
+}
+
+export interface LoadedLUT {
+  data: ImageData
+  name: string
+  // Extended settings that can be applied with LUT
+  curves?: ToneCurves
+  hsl?: Partial<HSLSettings>
+  splitToning?: Partial<SplitToning>
+  adjustments?: {
+    exposure?: number
+    contrast?: number
+    highlights?: number
+    shadows?: number
+    whites?: number
+    blacks?: number
+    temperature?: number
+    tint?: number
+    vibrance?: number
+    saturation?: number
+    fade?: number
+    grain?: number
+  }
+}
+
+export interface PhotoSettings {
+  // LUT
+  lutData: ImageData | null
+  lutName: string | null
+  lutIntensity: number
+
+  // Light & Basic adjustments
+  brightness: number
+  contrast: number
+  saturation: number
+  exposure: number
+  highlights: number
+  shadows: number
+  whites: number
+  blacks: number
+  temperature: number
+  tint: number
+  vibrance: number
+  clarity: number
+
+  curves: ToneCurves
+
+  hsl: HSLSettings
+
+  splitToning: SplitToning
+
+  fade: number // 0-100
+
+  // WebGL Effects
+  ripple: number
+  pixelation: number
+  vignette: number
+  grain: number
+  blur: number
+  sharpen: number
+}
+
+export interface Photo {
+  id: string
+  file: File
+  url: string
+  name: string
+  settings: PhotoSettings
+}
+
+// Default curve - linear (no adjustment)
+export const defaultCurve: CurvePoint[] = [
+  { x: 0, y: 0 },
+  { x: 64, y: 64 },
+  { x: 128, y: 128 },
+  { x: 192, y: 192 },
+  { x: 255, y: 255 },
+]
+
+export const defaultHSL: HSLAdjustment = {
+  hue: 0,
+  saturation: 0,
+  luminance: 0,
+}
+
+export const defaultSplitToning: SplitToning = {
+  highlightHue: 0,
+  highlightSaturation: 0,
+  shadowHue: 0,
+  shadowSaturation: 0,
+  balance: 0,
+}
+
+export const defaultSettings: PhotoSettings = {
+  lutData: null,
+  lutName: null,
+  lutIntensity: 100,
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  exposure: 0,
+  highlights: 0,
+  shadows: 0,
+  whites: 0,
+  blacks: 0,
+  temperature: 0,
+  tint: 0,
+  vibrance: 0,
+  clarity: 0,
+  curves: {
+    rgb: [...defaultCurve],
+    red: [...defaultCurve],
+    green: [...defaultCurve],
+    blue: [...defaultCurve],
+  },
+  hsl: {
+    red: { ...defaultHSL },
+    orange: { ...defaultHSL },
+    yellow: { ...defaultHSL },
+    green: { ...defaultHSL },
+    aqua: { ...defaultHSL },
+    blue: { ...defaultHSL },
+    purple: { ...defaultHSL },
+    magenta: { ...defaultHSL },
+  },
+  splitToning: { ...defaultSplitToning },
+  fade: 0,
+  ripple: 0,
+  pixelation: 0,
+  vignette: 0,
+  grain: 0,
+  blur: 0,
+  sharpen: 0,
+}
