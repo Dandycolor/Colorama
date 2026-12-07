@@ -7,6 +7,8 @@ export interface Preset {
   category: string
   description: string
   lutPath?: string
+  /** Default LUT strength 0..100 */
+  intensity?: number
   adjustments: {
     exposure?: number
     contrast?: number

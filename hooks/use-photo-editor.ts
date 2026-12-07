@@ -27,18 +27,17 @@ async function makeThumbnail(file: File): Promise<string | null> {
 }
 
 /**
- * Settings a preset applies. LUT presets only swap the LUT and keep the
- * user's adjustments; adjustment presets replace every tonal setting.
+ * Settings a preset applies: its LUT (if any) at the preset's strength plus
+ * its own adjustments. Like a Lightroom preset, it replaces every tonal
+ * setting, so switching presets never stacks the previous one's tweaks.
  */
-async function presetToSettings(preset: Preset): Promise<Partial<PhotoSettings>> {
-  if (preset.lutPath) {
-    const lut = await loadLUTFromUrl(preset.lutPath)
-    return { lutData: lut.data, lutName: preset.name }
-  }
+export async function presetToSettings(preset: Preset): Promise<Partial<PhotoSettings>> {
+  const lut = preset.lutPath ? await loadLUTFromUrl(preset.lutPath) : null
   const a = preset.adjustments
   return {
-    lutData: null,
-    lutName: null,
+    lutData: lut ? lut.data : null,
+    lutName: lut ? preset.name : null,
+    lutIntensity: preset.intensity ?? 100,
     exposure: a.exposure ?? 0,
     contrast: a.contrast ?? 0,
     highlights: a.highlights ?? 0,

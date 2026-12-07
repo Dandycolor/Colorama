@@ -1,3 +1,5 @@
+import { COMPACT_LUT_EXT, decodeCompactLUT } from "./lut-binary"
+
 // Parses .cube and .3dl LUTs into a 2D-unwrapped RGBA table:
 // width = size * size, height = size, pixel (r + b * size, g) = output color.
 
@@ -95,22 +97,29 @@ export function parseLUTFromText(text: string, name: string): ParsedLUT {
   return name.toLowerCase().endsWith(".3dl") ? parse3DL(text, name) : parseCube(text, name)
 }
 
+/** Grid size of a parsed table. */
+export function lutSize(table: ImageData): number {
+  return table.height
+}
+
 export async function parseLUT(file: File): Promise<ParsedLUT> {
   return parseLUTFromText(await file.text(), file.name)
 }
 
-// Preset LUTs are ~1 MB of text; fetch and parse each URL once per session.
+// Fetch and parse each preset LUT once per session.
 const urlCache = new Map<string, Promise<ParsedLUT>>()
 
 export function loadLUTFromUrl(url: string, fileName: string = url): Promise<ParsedLUT> {
   let cached = urlCache.get(url)
   if (!cached) {
-    cached = fetch(url)
-      .then((res) => {
-        if (!res.ok) throw new Error(`LUT request failed: ${res.status}`)
-        return res.text()
-      })
-      .then((text) => parseLUTFromText(text, fileName))
+    cached = (async (): Promise<ParsedLUT> => {
+      const res = await fetch(url)
+      if (!res.ok) throw new Error(`LUT request failed: ${res.status}`)
+      if (fileName.toLowerCase().endsWith(COMPACT_LUT_EXT)) {
+        return { data: await decodeCompactLUT(new Uint8Array(await res.arrayBuffer())), name: fileName }
+      }
+      return parseLUTFromText(await res.text(), fileName)
+    })()
     cached.catch(() => urlCache.delete(url))
     urlCache.set(url, cached)
   }

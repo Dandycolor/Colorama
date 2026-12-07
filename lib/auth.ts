@@ -14,6 +14,12 @@ export interface TelegramUser {
   hash: string
 }
 
+function safeEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(String(a))
+  const bb = Buffer.from(String(b))
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb)
+}
+
 // Verify Telegram Login Widget data
 export function verifyTelegramAuth(data: TelegramUser): boolean {
   if (!TELEGRAM_BOT_TOKEN) {
@@ -39,7 +45,7 @@ export function verifyTelegramAuth(data: TelegramUser): boolean {
     .digest('hex')
   
   // Verify hash matches
-  if (calculatedHash !== hash) {
+  if (!safeEqual(calculatedHash, hash)) {
     return false
   }
   
@@ -84,7 +90,7 @@ export function verifyAdminToken(token: string): boolean {
       .update(payloadStr)
       .digest('hex')
     
-    if (signature !== expectedSignature) {
+    if (!safeEqual(signature, expectedSignature)) {
       return false
     }
     

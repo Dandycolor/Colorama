@@ -644,6 +644,16 @@ export function SettingsPanel({
         {/* Adjustments Tab */}
         {activeTab === "adjust" && (
           <div className="py-2">
+            {photo.settings.lutData && (
+              <Section title={`Filter · ${photo.settings.lutName ?? "LUT"}`} defaultOpen={true}>
+                <SliderRow
+                  label="Strength"
+                  value={photo.settings.lutIntensity}
+                  onChange={(v) => updateSetting("lutIntensity", v)}
+                  min={0}
+                />
+              </Section>
+            )}
             <Section title="Light" defaultOpen={true}>
               <SliderRow
                 label="Exposure"

@@ -1,40 +1,20 @@
-import { list, get } from '@vercel/blob'
 import { NextResponse } from 'next/server'
+import { getPublishedPresets } from '@/lib/preset-store'
 
-export interface PresetMetadata {
-  id: string
-  name: string
-  shortName: string
-  category: string
-  description: string
-  lutPath: string
-  createdAt: string
+export type { PresetMetadata } from '@/lib/preset-schema'
+
+// Browsers always revalidate; only the Vercel CDN keeps a short copy, so
+// admin changes show up in the editor within a minute.
+const HEADERS = {
+  'Cache-Control': 'public, max-age=0, must-revalidate',
+  'CDN-Cache-Control': 'max-age=60, stale-while-revalidate=600',
 }
 
-// Short CDN cache: every editor visit hit Blob list() + get() before.
-const CACHE_CONTROL = 'public, s-maxage=60, stale-while-revalidate=600'
-
-// Public endpoint - returns all presets for the editor
+// Public endpoint - enabled presets for the editor
 export async function GET() {
   try {
-    // First check if file exists using list()
-    const { blobs } = await list({ prefix: 'presets/presets.json' })
-    
-    if (blobs.length === 0) {
-      // File doesn't exist yet - return empty array
-      return NextResponse.json({ presets: [] }, { headers: { 'Cache-Control': CACHE_CONTROL } })
-    }
-    
-    // File exists, get it
-    const result = await get('presets/presets.json', { access: 'private' })
-    
-    if (result && result.stream) {
-      const text = await new Response(result.stream).text()
-      const presets = JSON.parse(text) as PresetMetadata[]
-      return NextResponse.json({ presets }, { headers: { 'Cache-Control': CACHE_CONTROL } })
-    }
-    
-    return NextResponse.json({ presets: [] })
+    const presets = (await getPublishedPresets()).filter((p) => p.enabled !== false)
+    return NextResponse.json({ presets }, { headers: HEADERS })
   } catch (error) {
     console.error('Error fetching presets:', error)
     return NextResponse.json({ presets: [] })

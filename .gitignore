@@ -27,3 +27,7 @@ yarn-error.log*
 next-env.d.ts
 # local tooling
 .claude/
+
+# user LUT library and local dev storage
+lutfiles/
+.data/

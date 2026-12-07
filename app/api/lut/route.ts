@@ -1,9 +1,9 @@
-import { get } from '@vercel/blob'
 import { type NextRequest, NextResponse } from 'next/server'
+import { storage } from '@/lib/storage'
 
-// LUTs are ~1 MB and rarely change: let the browser and the Vercel CDN cache
-// them, revalidating with the blob ETag after that.
-const CACHE_CONTROL = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
+// LUT files never change in place (each upload gets a new pathname), so the
+// browser and the Vercel CDN may cache them; the ETag covers anything else.
+const CACHE_CONTROL = 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800'
 
 // Serve private LUT files to users
 export async function GET(request: NextRequest) {
@@ -16,26 +16,17 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const result = await get(pathname, {
-      access: 'private',
-      ifNoneMatch: request.headers.get('if-none-match') ?? undefined,
-    })
-
+    const result = await storage.get(pathname, request.headers.get('if-none-match') ?? undefined)
     if (!result) {
       return new NextResponse('Not found', { status: 404 })
     }
-
-    if (result.statusCode === 304) {
-      return new NextResponse(null, {
-        status: 304,
-        headers: { ETag: result.blob.etag, 'Cache-Control': CACHE_CONTROL },
-      })
+    if (result === 'not-modified') {
+      return new NextResponse(null, { status: 304, headers: { 'Cache-Control': CACHE_CONTROL } })
     }
-
     return new NextResponse(result.stream, {
       headers: {
-        'Content-Type': result.blob.contentType || 'application/octet-stream',
-        ETag: result.blob.etag,
+        'Content-Type': result.contentType,
+        ETag: result.etag,
         'Cache-Control': CACHE_CONTROL,
       },
     })

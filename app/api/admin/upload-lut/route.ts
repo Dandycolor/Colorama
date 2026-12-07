@@ -1,42 +1,40 @@
-import { put } from '@vercel/blob'
 import { NextResponse, type NextRequest } from 'next/server'
 import { verifyAdminToken } from '@/lib/auth'
+import { storage } from '@/lib/storage'
 
-// Route segment config to increase body size limit (50MB)
 export const runtime = 'nodejs'
-export const maxDuration = 60
 export const dynamic = 'force-dynamic'
 
+// Compact LUTs (.clut, gzip) are well under 1 MB, far below the 4.5 MB
+// function body limit, so they go through this route instead of a
+// client-side Blob upload.
+const MAX_BYTES = 4 * 1024 * 1024
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const token = request.headers.get('authorization')?.replace('Bearer ', '')
+  if (!token || !verifyAdminToken(token)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
   try {
-    const authHeader = request.headers.get('authorization')
-    const token = authHeader?.replace('Bearer ', '')
-    
-    if (!token || !verifyAdminToken(token)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-    
     const formData = await request.formData()
-    const file = formData.get('file') as File
-    const pathname = formData.get('pathname') as string
-    
-    if (!file || !pathname) {
+    const file = formData.get('file')
+    const pathname = formData.get('pathname')
+
+    if (!(file instanceof Blob) || typeof pathname !== 'string') {
       return NextResponse.json({ error: 'Missing file or pathname' }, { status: 400 })
     }
-    
-    // Upload to Vercel Blob (private store)
-    const blob = await put(pathname, file, {
-      access: 'private',
-      contentType: file.type || 'application/octet-stream',
-    })
-    
-    // Return pathname for private blob access
-    return NextResponse.json({ url: blob.url, pathname: blob.pathname })
+    if (!/^presets\/luts\/[\w.\- ]+$/.test(pathname)) {
+      return NextResponse.json({ error: 'Invalid path' }, { status: 400 })
+    }
+    if (file.size > MAX_BYTES) {
+      return NextResponse.json({ error: 'LUT file too large' }, { status: 413 })
+    }
+
+    await storage.put(pathname, file, 'application/octet-stream')
+    return NextResponse.json({ pathname })
   } catch (error) {
     console.error('Upload error:', error)
-    return NextResponse.json(
-      { error: (error as Error).message },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Upload failed' }, { status: 500 })
   }
 }

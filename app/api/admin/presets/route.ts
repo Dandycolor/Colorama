@@ -1,218 +1,143 @@
-import { put, del, list, get } from '@vercel/blob'
 import { type NextRequest, NextResponse } from 'next/server'
 import { verifyAdminToken } from '@/lib/auth'
-import type { PresetMetadata } from '@/app/api/presets/route'
+import { getPresets, updatePresets } from '@/lib/preset-store'
+import { newPresetId, sanitizePresetFields, type PresetMetadata } from '@/lib/preset-schema'
+import { storage } from '@/lib/storage'
 
-// Helper to get current presets
-async function getPresets(): Promise<PresetMetadata[]> {
-  try {
-    // First check if file exists using list()
-    const { blobs } = await list({ prefix: 'presets/presets.json' })
-    
-    if (blobs.length === 0) {
-      return []
-    }
-    
-    // File exists, get it
-    const result = await get('presets/presets.json', { access: 'private' })
-    
-    if (result && result.stream) {
-      const text = await new Response(result.stream).text()
-      return JSON.parse(text) as PresetMetadata[]
-    }
-  } catch (error) {
-    console.error('Error reading presets:', error)
+// Every mutation answers with the full, updated list so the admin UI never
+// has to re-read (and possibly get a stale copy).
+
+function authorized(request: NextRequest) {
+  const token = request.headers.get('authorization')?.replace('Bearer ', '')
+  return !!token && verifyAdminToken(token)
+}
+
+const unauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+function fail(error: unknown, message: string) {
+  console.error(message, error)
+  return NextResponse.json({ error: message }, { status: 500 })
+}
+
+function createPreset(input: Record<string, unknown>): PresetMetadata | null {
+  const fields = sanitizePresetFields(input)
+  if (!fields.name) return null
+  return {
+    id: newPresetId(),
+    name: fields.name,
+    shortName: fields.shortName || fields.name.slice(0, 3).toUpperCase(),
+    category: fields.category || 'A',
+    description: fields.description || '',
+    createdAt: new Date().toISOString(),
+    enabled: true,
+    intensity: 100,
+    ...fields,
   }
-  return []
 }
 
-// Helper to save presets
-async function savePresets(presets: PresetMetadata[]): Promise<void> {
-  await put('presets/presets.json', JSON.stringify(presets, null, 2), {
-    access: 'private',
-    contentType: 'application/json',
-    addRandomSuffix: false,
-    allowOverwrite: true,
-  })
-}
-
-// GET - List all presets (admin view with more details)
+// GET - all presets, including disabled ones
 export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get('authorization')
-  const token = authHeader?.replace('Bearer ', '')
-  
-  console.log('[v0] GET /api/admin/presets called')
-  
-  if (!token || !verifyAdminToken(token)) {
-    console.log('[v0] Unauthorized')
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
-  
+  if (!authorized(request)) return unauthorized()
   try {
-    const presets = await getPresets()
-    console.log('[v0] Returning presets count:', presets.length)
-    return NextResponse.json({ presets })
+    return NextResponse.json({ presets: await getPresets() })
   } catch (error) {
-    console.error('[v0] Error listing presets:', error)
-    return NextResponse.json({ error: 'Failed to list presets' }, { status: 500 })
+    return fail(error, 'Failed to list presets')
   }
 }
 
-// POST - Save preset metadata (file already uploaded to Blob directly)
+// POST - add one preset ({...fields}) or many ({ presets: [...] })
 export async function POST(request: NextRequest) {
+  if (!authorized(request)) return unauthorized()
   try {
-    const authHeader = request.headers.get('authorization')
-    const token = authHeader?.replace('Bearer ', '')
-    
-    console.log('[v0] POST /api/admin/presets called')
-    
-    if (!token || !verifyAdminToken(token)) {
-      console.log('[v0] Unauthorized')
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-    
     const body = await request.json()
-    const { name, shortName, category, description, lutPath } = body
-    
-    console.log('[v0] Preset data received:', { name, shortName, category, lutPath: `${lutPath?.slice(0, 50)}...` })
-    
-    if (!name || !shortName || !category || !lutPath) {
-      console.log('[v0] Missing required fields')
+    const inputs: Record<string, unknown>[] = Array.isArray(body?.presets) ? body.presets : [body]
+    const created = inputs.map(createPreset).filter((p): p is PresetMetadata => !!p)
+    if (created.length === 0) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
     }
-    
-    // Generate unique ID
-    const id = `preset_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
-    
-    // Create preset metadata
-    const preset: PresetMetadata = {
-      id,
-      name,
-      shortName,
-      category,
-      description: description || '',
-      lutPath,
-      createdAt: new Date().toISOString(),
-    }
-    
-    console.log('[v0] Created preset object:', preset)
-    
-    // Update presets list
-    console.log('[v0] Fetching existing presets...')
-    const presets = await getPresets()
-    console.log('[v0] Current presets count:', presets.length)
-    
-    presets.push(preset)
-    console.log('[v0] Saving presets...')
-    await savePresets(presets)
-    console.log('[v0] Presets saved successfully')
-    
-    return NextResponse.json({ preset })
+    const presets = await updatePresets((list) => [...list, ...created])
+    return NextResponse.json({ presets, created })
   } catch (error) {
-    console.error('[v0] Error saving preset metadata:', error)
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-    return NextResponse.json({ error: `Failed to save preset: ${errorMessage}` }, { status: 500 })
+    return fail(error, 'Failed to save preset')
   }
 }
 
-// PATCH - Edit preset metadata
+// PATCH - edit one preset: { id, ...fields }, or several at once: { ids: [...], fields: {...} }
 export async function PATCH(request: NextRequest) {
-  const authHeader = request.headers.get('authorization')
-  const token = authHeader?.replace('Bearer ', '')
-
-  if (!token || !verifyAdminToken(token)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
-
+  if (!authorized(request)) return unauthorized()
   try {
-    const { id, name, shortName, category, description } = await request.json()
-
-    if (!id) {
-      return NextResponse.json({ error: 'Missing preset ID' }, { status: 400 })
+    const body = await request.json()
+    if (Array.isArray(body?.ids)) {
+      const ids = new Set<string>(body.ids)
+      const presets = await updatePresets((list) =>
+        list.map((p) => {
+          if (!ids.has(p.id)) return p
+          // Bulk edits can't swap LUT files.
+          const { lutPath: _lutPath, ...fields } = sanitizePresetFields(body.fields ?? {}, p)
+          return { ...p, ...fields }
+        }),
+      )
+      return NextResponse.json({ presets })
     }
-
-    const presets = await getPresets()
-    const index = presets.findIndex(p => p.id === id)
-
-    if (index === -1) {
-      return NextResponse.json({ error: 'Preset not found' }, { status: 404 })
+    const { id, ...input } = body
+    if (!id) return NextResponse.json({ error: 'Missing preset ID' }, { status: 400 })
+    let found = false
+    let replacedLut: string | undefined
+    const presets = await updatePresets((list) =>
+      list.map((p) => {
+        if (p.id !== id) return p
+        found = true
+        const next = { ...p, ...sanitizePresetFields(input, p) }
+        if (p.lutPath && next.lutPath !== p.lutPath) replacedLut = p.lutPath
+        return next
+      }),
+    )
+    if (!found) return NextResponse.json({ error: 'Preset not found' }, { status: 404 })
+    // LUT swapped (e.g. converted to the compact format): drop the old file if nothing uses it.
+    const oldLut = replacedLut
+    if (oldLut && !presets.some((p) => p.lutPath === oldLut)) {
+      await storage.delete([oldLut]).catch(() => {})
     }
-
-    presets[index] = {
-      ...presets[index],
-      ...(name !== undefined && { name }),
-      ...(shortName !== undefined && { shortName }),
-      ...(category !== undefined && { category }),
-      ...(description !== undefined && { description }),
-    }
-
-    await savePresets(presets)
-    return NextResponse.json({ preset: presets[index] })
+    return NextResponse.json({ presets })
   } catch (error) {
-    console.error('Error updating preset:', error)
-    return NextResponse.json({ error: 'Failed to update preset' }, { status: 500 })
+    return fail(error, 'Failed to update preset')
   }
 }
 
-// PUT - Reorder presets
+// PUT - reorder: { order: [id, ...] }. Ids not listed keep their relative order at the end.
 export async function PUT(request: NextRequest) {
-  const authHeader = request.headers.get('authorization')
-  const token = authHeader?.replace('Bearer ', '')
-
-  if (!token || !verifyAdminToken(token)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
-
+  if (!authorized(request)) return unauthorized()
   try {
-    const { presets } = await request.json()
-
-    if (!Array.isArray(presets)) {
-      return NextResponse.json({ error: 'Invalid presets array' }, { status: 400 })
-    }
-
-    await savePresets(presets)
-    return NextResponse.json({ success: true })
+    const { order } = await request.json()
+    if (!Array.isArray(order)) return NextResponse.json({ error: 'Invalid order' }, { status: 400 })
+    const rank = new Map<string, number>(order.map((id: string, i: number) => [id, i]))
+    const presets = await updatePresets((list) =>
+      [...list].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)),
+    )
+    return NextResponse.json({ presets })
   } catch (error) {
-    console.error('Error reordering presets:', error)
-    return NextResponse.json({ error: 'Failed to reorder presets' }, { status: 500 })
+    return fail(error, 'Failed to reorder presets')
   }
 }
 
-// DELETE - Remove preset
+// DELETE - remove a preset and its LUT file: { id }
 export async function DELETE(request: NextRequest) {
-  const authHeader = request.headers.get('authorization')
-  const token = authHeader?.replace('Bearer ', '')
-  
-  if (!token || !verifyAdminToken(token)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
-  
+  if (!authorized(request)) return unauthorized()
   try {
     const { id } = await request.json()
-    
-    if (!id) {
-      return NextResponse.json({ error: 'Missing preset ID' }, { status: 400 })
+    if (!id) return NextResponse.json({ error: 'Missing preset ID' }, { status: 400 })
+    let removed: PresetMetadata | undefined
+    const presets = await updatePresets((list) => {
+      removed = list.find((p) => p.id === id)
+      return list.filter((p) => p.id !== id)
+    })
+    if (!removed) return NextResponse.json({ error: 'Preset not found' }, { status: 404 })
+    const lutPath = removed.lutPath
+    if (lutPath && !presets.some((p) => p.lutPath === lutPath)) {
+      await storage.delete([lutPath]).catch(() => {})
     }
-    
-    const presets = await getPresets()
-    const preset = presets.find(p => p.id === id)
-    
-    if (!preset) {
-      return NextResponse.json({ error: 'Preset not found' }, { status: 404 })
-    }
-    
-    // Delete LUT file
-    if (preset.lutPath) {
-      await del(preset.lutPath).catch(() => {})
-    }
-    
-    // Update presets list
-    const updatedPresets = presets.filter(p => p.id !== id)
-    await savePresets(updatedPresets)
-    
-    return NextResponse.json({ success: true })
+    return NextResponse.json({ presets })
   } catch (error) {
-    console.error('Error deleting preset:', error)
-    return NextResponse.json({ error: 'Failed to delete preset' }, { status: 500 })
+    return fail(error, 'Failed to delete preset')
   }
 }

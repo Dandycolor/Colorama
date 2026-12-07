@@ -1,17 +1,20 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import type { Preset } from '@/lib/presets'
-import type { PresetMetadata } from '@/app/api/presets/route'
+import type { PresetMetadata } from '@/lib/preset-schema'
 
 // Convert API preset to internal Preset format
-function apiPresetToInternal(apiPreset: PresetMetadata): Preset {
-  const lutUrl = `/api/lut?pathname=${encodeURIComponent(apiPreset.lutPath)}`
+export function apiPresetToInternal(apiPreset: PresetMetadata): Preset {
   return {
     id: apiPreset.id,
     name: apiPreset.shortName,
     category: apiPreset.category,
     description: `${apiPreset.name}${apiPreset.description ? ' — ' + apiPreset.description : ''}`,
-    lutPath: lutUrl,
-    adjustments: {},
+    lutPath: apiPreset.lutPath ? `/api/lut?pathname=${encodeURIComponent(apiPreset.lutPath)}` : undefined,
+    intensity: apiPreset.intensity,
+    adjustments: apiPreset.adjustments ?? {},
+    curves: apiPreset.curves,
+    hsl: apiPreset.hsl,
+    splitToning: apiPreset.splitToning,
   }
 }
 
@@ -22,7 +25,8 @@ export function usePresets() {
 
   const fetchPresets = useCallback(async () => {
     try {
-      const res = await fetch('/api/presets')
+      // Always revalidate: a stale preset list would apply outdated settings.
+      const res = await fetch('/api/presets', { cache: 'no-cache' })
       if (res.ok) {
         const data = await res.json()
         const converted = (data.presets || []).map(apiPresetToInternal)

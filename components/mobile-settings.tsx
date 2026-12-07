@@ -352,6 +352,15 @@ export function MobileSettings({
 
         {activeTab === "adjust" && settings && (
           <div className="py-2">
+            {settings.lutData && (
+              <MobileSliderRow
+                label={`Filter strength · ${settings.lutName ?? "LUT"}`}
+                value={settings.lutIntensity}
+                onChange={(v) => updateSetting("lutIntensity", v)}
+                min={0}
+                max={100}
+              />
+            )}
             <Collapsible defaultOpen>
               <CollapsibleTrigger className="flex items-center justify-between w-full py-2 px-4">
                 <span className="text-sm font-medium">Light</span>

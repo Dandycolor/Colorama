@@ -1,251 +1,193 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
-import { upload } from '@vercel/blob/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ArrowLeft, Upload, Trash2, LogOut, Plus, GripVertical, Pencil, Check, X } from 'lucide-react'
-import type { PresetMetadata } from '@/app/api/presets/route'
+import { Switch } from '@/components/ui/switch'
+import { ArrowLeft, LogOut, GripVertical, Upload, Zap, Loader2, Search } from 'lucide-react'
+import type { PresetMetadata } from '@/lib/preset-schema'
+import { cn } from '@/lib/utils'
+import {
+  adminApi,
+  AuthError,
+  convertLegacyLUT,
+  getToken,
+  isCompactLUT,
+  isImportable,
+  makeDrafts,
+  TOKEN_KEY,
+  type ImportDraft,
+} from '@/components/admin/admin-api'
+import { ImportPanel } from '@/components/admin/import-panel'
+import { PresetEditor } from '@/components/admin/preset-editor'
 
-const CATEGORIES = ['A', 'C', 'F', 'G', 'M', 'P', 'HB', 'KE', 'NC']
+type Filter = 'all' | 'on' | 'off'
 
 export default function AdminPage() {
   const router = useRouter()
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [presets, setPresets] = useState<PresetMetadata[]>([])
-  const [showUploadForm, setShowUploadForm] = useState(false)
-  const [uploading, setUploading] = useState(false)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [savingOrder, setSavingOrder] = useState(false)
-
-  // Upload form state
-  const [file, setFile] = useState<File | null>(null)
-  const [name, setName] = useState('')
-  const [shortName, setShortName] = useState('')
-  const [category, setCategory] = useState('A')
-  const [description, setDescription] = useState('')
-
-  // Edit state
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editName, setEditName] = useState('')
-  const [editShortName, setEditShortName] = useState('')
-  const [editCategory, setEditCategory] = useState('A')
-  const [editDescription, setEditDescription] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [drafts, setDrafts] = useState<ImportDraft[] | null>(null)
+  const [category, setCategory] = useState<string>('all')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [query, setQuery] = useState('')
+  const [converting, setConverting] = useState<string | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
 
   // Drag state
   const dragIndex = useRef<number | null>(null)
-  const [draggingIndex, setDraggingIndex] = useState<number | null>(null)
+  const [draggingId, setDraggingId] = useState<string | null>(null)
 
-  const getToken = () => localStorage.getItem('admin_token')
+  const handleError = useCallback((err: unknown) => {
+    if (err instanceof AuthError) {
+      try {
+        localStorage.removeItem(TOKEN_KEY)
+      } catch {}
+      setIsAuthenticated(false)
+    }
+    setError(err instanceof Error ? err.message : 'Something went wrong')
+  }, [])
+
+  // Mutations run one at a time: each is a read-modify-write of the preset
+  // list on the server, so overlapping requests could drop each other's edits.
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+
+  /** Runs a mutation that returns the full list, and shows the result. */
+  const mutate = useCallback(
+    (fn: () => Promise<{ presets: PresetMetadata[] }>) => {
+      const run = queue.current.then(async () => {
+        setError(null)
+        try {
+          const { presets } = await fn()
+          setPresets(presets)
+          return presets
+        } catch (err) {
+          handleError(err)
+          return null
+        }
+      })
+      queue.current = run
+      return run
+    },
+    [handleError],
+  )
+
+  const fetchPresets = useCallback(() => mutate(adminApi.list), [mutate])
 
   useEffect(() => {
-    const token = getToken()
-    console.log('[v0] Init: checking token:', !!token)
-    if (token) {
+    if (getToken()) {
       setIsAuthenticated(true)
-      fetchPresets()
+      void fetchPresets()
     }
     setIsLoading(false)
-  }, [])
+  }, [fetchPresets])
 
-  const fetchPresets = useCallback(async (skipCache = false, retryCount = 0) => {
-    const token = getToken()
-    if (!token) return
-    try {
-      const url = new URL('/api/admin/presets', window.location.origin)
-      if (skipCache) {
-        url.searchParams.set('t', Date.now().toString())
-      }
-      const res = await fetch(url.toString(), {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (res.ok) {
-        const data = await res.json()
-        setPresets(data.presets || [])
-        console.log('[v0] Presets fetched, count:', data.presets?.length)
-      }
-    } catch (err) {
-      console.error('Failed to fetch presets:', err)
-    }
-  }, [])
+  const categories = useMemo(() => [...new Set(presets.map((p) => p.category))].sort(), [presets])
 
-  const fetchPresetsWithRetry = useCallback(async (expectedNewCount?: number) => {
-    const token = getToken()
-    if (!token) return
-    
-    let retryAttempt = 0
-    const maxRetries = 4
-    
-    const attemptFetch = async () => {
-      retryAttempt++
-      const url = new URL('/api/admin/presets', window.location.origin)
-      url.searchParams.set('t', Date.now().toString())
-      
-      try {
-        const res = await fetch(url.toString(), {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        if (res.ok) {
-          const data = await res.json()
-          const newCount = data.presets?.length || 0
-          
-          console.log(`[v0] Attempt ${retryAttempt}: got ${newCount} presets`)
-          
-          setPresets(data.presets || [])
-          
-          // If we got the expected count or maxed retries, stop
-          if (!expectedNewCount || newCount >= expectedNewCount || retryAttempt >= maxRetries) {
-            console.log('[v0] Stopping retry')
-            return
-          }
-          
-          // Otherwise retry
-          const delay = Math.pow(2, retryAttempt) * 500
-          console.log(`[v0] Retrying in ${delay}ms...`)
-          setTimeout(attemptFetch, delay)
-        }
-      } catch (err) {
-        console.error('[v0] Fetch error on retry:', err)
-        if (retryAttempt < maxRetries) {
-          const delay = Math.pow(2, retryAttempt) * 500
-          setTimeout(attemptFetch, delay)
-        }
-      }
-    }
-    
-    attemptFetch()
-  }, [])
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return presets.filter(
+      (p) =>
+        (category === 'all' || p.category === category) &&
+        (filter === 'all' || (filter === 'on') === (p.enabled !== false)) &&
+        (!q || p.name.toLowerCase().includes(q) || p.shortName.toLowerCase().includes(q)),
+    )
+  }, [presets, category, filter, query])
+
+  const selected = presets.find((p) => p.id === selectedId) ?? null
+  const legacy = presets.filter((p) => p.lutPath && !isCompactLUT(p))
+  const enabledCount = presets.filter((p) => p.enabled !== false).length
 
   const handleLogout = () => {
-    localStorage.removeItem('admin_token')
-    localStorage.removeItem('admin_user')
+    try {
+      localStorage.removeItem(TOKEN_KEY)
+      localStorage.removeItem('admin_user')
+    } catch {}
     setIsAuthenticated(false)
     router.push('/')
   }
 
-  const handleUpload = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!file || !name || !shortName) return
-    setUploading(true)
-    setError(null)
-    try {
-      const id = `preset_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
-      const fileName = `presets/luts/${id}_${file.name}`
-      console.log('[v0] Starting LUT upload:', { fileName, fileSize: file.size, fileType: file.type })
-      
-      const blob = await upload(fileName, file, {
-        access: 'private',
-        handleUploadUrl: '/api/admin/upload-token',
-        clientPayload: JSON.stringify({ token: getToken() }),
-      })
-      console.log('[v0] File uploaded to blob:', blob)
-      
-      console.log('[v0] Saving preset metadata:', { name, shortName, category, lutPath: blob.pathname })
-      const metaRes = await fetch('/api/admin/presets', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, shortName, category, description, lutPath: blob.pathname }),
-      })
-      
-      console.log('[v0] Metadata response status:', metaRes.status)
-      if (!metaRes.ok) {
-        const errorData = await metaRes.json()
-        console.error('[v0] Metadata error response:', errorData)
-        throw new Error(errorData.error || 'Failed to save preset metadata')
+  const pickFiles = (files: FileList | null) => {
+    if (!files) return
+    const list = Array.from(files).filter(isImportable)
+    if (list.length === 0) {
+      setError('No .cube, .3dl or .xmp files selected')
+      return
+    }
+    setDrafts(makeDrafts(list, category === 'all' ? 'A' : category))
+  }
+
+  const toggle = (p: PresetMetadata, enabled: boolean) => {
+    // Optimistic: flip immediately, the server answer replaces the list.
+    setPresets((list) => list.map((x) => (x.id === p.id ? { ...x, enabled } : x)))
+    void mutate(() => adminApi.update(p.id, { enabled }))
+  }
+
+  const setVisibleEnabled = (enabled: boolean) => {
+    const ids = visible.filter((p) => (p.enabled !== false) !== enabled).map((p) => p.id)
+    if (ids.length === 0) return
+    const set = new Set(ids)
+    setPresets((list) => list.map((x) => (set.has(x.id) ? { ...x, enabled } : x)))
+    void mutate(() => adminApi.updateMany(ids, { enabled }))
+  }
+
+  const save = async (fields: Partial<PresetMetadata>) => {
+    if (!selected) return
+    setSaving(true)
+    await mutate(() => adminApi.update(selected.id, fields))
+    setSaving(false)
+  }
+
+  const remove = async (p: PresetMetadata) => {
+    if (!confirm(`Delete preset "${p.name}"? Its LUT file is deleted too.`)) return
+    const list = await mutate(() => adminApi.remove(p.id))
+    if (list && selectedId === p.id) setSelectedId(null)
+  }
+
+  const convertAll = async () => {
+    for (const p of legacy) {
+      setConverting(p.id)
+      try {
+        const fields = await convertLegacyLUT(p)
+        await mutate(() => adminApi.update(p.id, fields))
+      } catch (err) {
+        handleError(err)
+        break
       }
-      
-      console.log('[v0] Preset saved successfully, clearing form')
-      setFile(null); setName(''); setShortName(''); setDescription('')
-      setShowUploadForm(false)
-      
-      // Use retry logic to wait for Blob store consistency
-      console.log('[v0] Starting retry logic to fetch updated presets...')
-      const newExpectedCount = presets.length + 1
-      setTimeout(() => {
-        fetchPresetsWithRetry(newExpectedCount)
-      }, 1000)
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Upload failed'
-      console.error('[v0] Upload error:', errorMessage, err)
-      setError(errorMessage)
-    } finally {
-      setUploading(false)
     }
+    setConverting(null)
   }
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Delete this preset?')) return
-    try {
-      const res = await fetch('/api/admin/presets', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
-        body: JSON.stringify({ id }),
-      })
-      if (res.ok) fetchPresets()
-    } catch (err) {
-      console.error('Failed to delete preset:', err)
-    }
-  }
-
-  const startEditing = (preset: PresetMetadata) => {
-    setEditingId(preset.id)
-    setEditName(preset.name)
-    setEditShortName(preset.shortName)
-    setEditCategory(preset.category)
-    setEditDescription(preset.description || '')
-  }
-
-  const cancelEditing = () => setEditingId(null)
-
-  const saveEditing = async (id: string) => {
-    try {
-      const res = await fetch('/api/admin/presets', {
-        method: 'PATCH',
-        headers: { Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, name: editName, shortName: editShortName, category: editCategory, description: editDescription }),
-      })
-      if (res.ok) { setEditingId(null); fetchPresets() }
-    } catch (err) {
-      console.error('Failed to update preset:', err)
-    }
-  }
-
-  // Drag handlers
-  const handleDragStart = (e: React.DragEvent, index: number) => {
-    dragIndex.current = index
-    setDraggingIndex(index)
+  // Drag handlers (reorder within the full list)
+  const handleDragStart = (e: React.DragEvent, id: string) => {
+    dragIndex.current = presets.findIndex((p) => p.id === id)
+    setDraggingId(id)
     e.dataTransfer.effectAllowed = 'move'
   }
 
-  const handleDragEnter = (index: number) => {
-    if (dragIndex.current === null || dragIndex.current === index) return
-    setPresets(prev => {
+  const handleDragEnter = (id: string) => {
+    const to = presets.findIndex((p) => p.id === id)
+    const from = dragIndex.current
+    if (from === null || from === to || to < 0) return
+    setPresets((prev) => {
       const updated = [...prev]
-      const dragged = updated.splice(dragIndex.current!, 1)[0]
-      updated.splice(index, 0, dragged)
-      dragIndex.current = index
+      const [moved] = updated.splice(from, 1)
+      updated.splice(to, 0, moved)
       return updated
     })
-    setDraggingIndex(index)
+    dragIndex.current = to
   }
 
-  const handleDragEnd = async () => {
-    setDraggingIndex(null)
+  const handleDragEnd = () => {
+    setDraggingId(null)
     dragIndex.current = null
-    setSavingOrder(true)
-    try {
-      await fetch('/api/admin/presets', {
-        method: 'PUT',
-        headers: { Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ presets }),
-      })
-    } catch (err) {
-      console.error('Failed to save order:', err)
-    } finally {
-      setSavingOrder(false)
-    }
+    const order = presets.map((p) => p.id)
+    void mutate(() => adminApi.reorder(order))
   }
 
   if (isLoading) {
@@ -263,8 +205,14 @@ export default function AdminPage() {
         <p className="text-muted-foreground text-center max-w-md">
           Please login with Telegram to access the admin panel.
         </p>
+        {error && <p className="text-sm text-destructive">{error}</p>}
         <div id="telegram-login-container" className="mt-4">
-          <TelegramLoginButton onAuth={() => { setIsAuthenticated(true); fetchPresets() }} />
+          <TelegramLoginButton
+            onAuth={() => {
+              setIsAuthenticated(true)
+              void fetchPresets()
+            }}
+          />
         </div>
         <Button variant="ghost" onClick={() => router.push('/')} className="mt-4">
           <ArrowLeft className="w-4 h-4 mr-2" />
@@ -275,162 +223,177 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <header className="border-b border-border px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => router.push('/')}>
-            <ArrowLeft className="w-5 h-5" />
-          </Button>
-          <h1 className="text-xl font-semibold">Admin Panel</h1>
-        </div>
-        <Button variant="ghost" onClick={handleLogout}>
-          <LogOut className="w-4 h-4 mr-2" />
-          Logout
+    <div className="h-[100dvh] flex flex-col bg-background">
+      <header className="border-b border-border px-4 py-3 flex items-center gap-3 shrink-0">
+        <Button variant="ghost" size="icon" onClick={() => router.push('/')}>
+          <ArrowLeft className="w-5 h-5" />
+        </Button>
+        <h1 className="text-lg font-semibold flex-1">Presets</h1>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          accept=".cube,.CUBE,.3dl,.3DL,.xmp,.XMP"
+          className="hidden"
+          onChange={(e) => {
+            pickFiles(e.target.files)
+            e.target.value = ''
+          }}
+        />
+        <Button size="sm" onClick={() => fileInput.current?.click()}>
+          <Upload className="w-4 h-4 mr-2" />
+          Import files
+        </Button>
+        <Button variant="ghost" size="sm" onClick={handleLogout}>
+          <LogOut className="w-4 h-4 sm:mr-2" />
+          <span className="hidden sm:inline">Logout</span>
         </Button>
       </header>
 
-      <main className="p-6 max-w-4xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-3">
-            <h2 className="text-lg font-medium">Presets ({presets.length})</h2>
-            {savingOrder && <span className="text-xs text-muted-foreground">Saving order...</span>}
-          </div>
-          <Button onClick={() => { setShowUploadForm(!showUploadForm); setError(null) }}>
-            <Plus className="w-4 h-4 mr-2" />
-            Add Preset
-          </Button>
-        </div>
-
-        {/* Upload Form */}
-        {showUploadForm && (
-          <form onSubmit={handleUpload} className="mb-6 p-6 border border-border rounded-lg bg-card">
-            <h3 className="font-medium mb-4">Upload New Preset</h3>
-            {error && (
-              <div className="mb-4 p-3 bg-destructive/10 text-destructive rounded-md text-sm">{error}</div>
-            )}
-            <div className="grid gap-4">
-              <div>
-                <label className="block text-sm text-muted-foreground mb-1">LUT File (.cube, .3dl)</label>
-                <Input type="file" accept=".cube,.3dl" onChange={(e) => setFile(e.target.files?.[0] || null)} required />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm text-muted-foreground mb-1">Name</label>
-                  <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Fuji FP 100C" required />
-                </div>
-                <div>
-                  <label className="block text-sm text-muted-foreground mb-1">Short Name (for grid)</label>
-                  <Input value={shortName} onChange={(e) => setShortName(e.target.value)} placeholder="e.g. F1" maxLength={4} required />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm text-muted-foreground mb-1">Category</label>
-                  <select value={category} onChange={(e) => setCategory(e.target.value)} className="w-full h-10 px-3 rounded-md border border-input bg-background text-foreground text-sm">
-                    {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm text-muted-foreground mb-1">Description (optional)</label>
-                  <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Classic instant film look" />
-                </div>
-              </div>
-              <div className="flex gap-2 justify-end">
-                <Button type="button" variant="ghost" onClick={() => setShowUploadForm(false)}>Cancel</Button>
-                <Button type="submit" disabled={uploading || !file}>
-                  <Upload className="w-4 h-4 mr-2" />
-                  {uploading ? 'Uploading...' : 'Upload Preset'}
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+        {/* List */}
+        <section className="lg:w-[460px] lg:border-r border-border flex flex-col min-h-0 shrink-0">
+          <div className="p-3 space-y-2 border-b border-border">
+            {error && <div className="p-2 bg-destructive/10 text-destructive rounded text-xs">{error}</div>}
+            {legacy.length > 0 && (
+              <div className="flex items-center gap-2 p-2 rounded bg-muted/50 text-xs">
+                <span className="flex-1">
+                  {legacy.length} preset{legacy.length > 1 ? 's use' : ' uses'} a full-size text LUT (slow to load in the
+                  editor).
+                </span>
+                <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={convertAll} disabled={!!converting}>
+                  {converting ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Zap className="w-3 h-3 mr-1" />}
+                  Optimize
                 </Button>
               </div>
+            )}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search"
+                className="h-8 text-sm pl-8"
+              />
             </div>
-          </form>
-        )}
-
-        {/* Presets List */}
-        {presets.length === 0 ? (
-          <div className="text-center py-12 text-muted-foreground">
-            No presets yet. Click "Add Preset" to upload your first LUT file.
+            <div className="flex flex-wrap gap-1">
+              {['all', ...categories].map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setCategory(c)}
+                  className={cn(
+                    'px-2 py-0.5 text-xs rounded',
+                    category === c ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {c === 'all' ? 'All' : c}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1 text-xs">
+              {(['all', 'on', 'off'] as Filter[]).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setFilter(f)}
+                  className={cn(
+                    'px-2 py-0.5 rounded',
+                    filter === f ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {f === 'all' ? `All ${presets.length}` : f === 'on' ? `On ${enabledCount}` : `Off ${presets.length - enabledCount}`}
+                </button>
+              ))}
+              <div className="flex-1" />
+              <button className="text-muted-foreground hover:text-foreground px-1" onClick={() => setVisibleEnabled(true)}>
+                Enable shown
+              </button>
+              <button className="text-muted-foreground hover:text-foreground px-1" onClick={() => setVisibleEnabled(false)}>
+                Disable shown
+              </button>
+            </div>
           </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {presets.map((preset, index) => (
-              <div
-                key={preset.id}
-                draggable
-                onDragStart={(e) => handleDragStart(e, index)}
-                onDragEnter={() => handleDragEnter(index)}
-                onDragEnd={handleDragEnd}
-                onDragOver={(e) => e.preventDefault()}
-                className={`border border-border rounded-lg bg-card transition-opacity ${draggingIndex === index ? 'opacity-40' : 'opacity-100'}`}
-              >
-                {editingId === preset.id ? (
-                  <div className="p-4 grid gap-3">
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs text-muted-foreground mb-1">Name</label>
-                        <Input value={editName} onChange={(e) => setEditName(e.target.value)} className="h-8 text-sm" />
-                      </div>
-                      <div>
-                        <label className="block text-xs text-muted-foreground mb-1">Short Name</label>
-                        <Input value={editShortName} onChange={(e) => setEditShortName(e.target.value)} maxLength={4} className="h-8 text-sm" />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs text-muted-foreground mb-1">Category</label>
-                        <select value={editCategory} onChange={(e) => setEditCategory(e.target.value)} className="w-full h-8 px-3 rounded-md border border-input bg-background text-foreground text-sm">
-                          {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs text-muted-foreground mb-1">Description</label>
-                        <Input value={editDescription} onChange={(e) => setEditDescription(e.target.value)} className="h-8 text-sm" />
-                      </div>
-                    </div>
-                    <div className="flex gap-2 justify-end">
-                      <Button type="button" variant="ghost" size="sm" onClick={cancelEditing}>
-                        <X className="w-3.5 h-3.5 mr-1" /> Cancel
-                      </Button>
-                      <Button type="button" size="sm" onClick={() => saveEditing(preset.id)}>
-                        <Check className="w-3.5 h-3.5 mr-1" /> Save
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-3 px-4 py-3">
-                    <GripVertical className="w-4 h-4 text-muted-foreground cursor-grab active:cursor-grabbing flex-shrink-0" />
-                    <div className="w-10 h-10 rounded bg-muted flex items-center justify-center font-mono text-xs font-semibold flex-shrink-0">
-                      {preset.shortName}
+
+          <div className="flex-1 min-h-0 overflow-y-auto p-2">
+            {drafts && (
+              <ImportPanel
+                drafts={drafts}
+                onChange={setDrafts}
+                onCancel={() => setDrafts(null)}
+                onImport={async (created) => {
+                  const list = await mutate(() => adminApi.create(created))
+                  if (!list) throw new Error('Saving failed')
+                }}
+              />
+            )}
+            {presets.length === 0 && !drafts ? (
+              <div className="text-center py-12 text-sm text-muted-foreground">
+                No presets yet. Use “Import files” to add .cube, .3dl or .xmp files.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {visible.map((p) => (
+                  <div
+                    key={p.id}
+                    draggable
+                    onDragStart={(e) => handleDragStart(e, p.id)}
+                    onDragEnter={() => handleDragEnter(p.id)}
+                    onDragEnd={handleDragEnd}
+                    onDragOver={(e) => e.preventDefault()}
+                    onClick={() => setSelectedId(p.id)}
+                    className={cn(
+                      'flex items-center gap-2 px-2 py-2 rounded-md cursor-pointer transition-colors',
+                      selectedId === p.id ? 'bg-muted' : 'hover:bg-muted/50',
+                      draggingId === p.id && 'opacity-40',
+                      p.enabled === false && 'opacity-60',
+                    )}
+                  >
+                    <GripVertical className="w-4 h-4 text-muted-foreground cursor-grab shrink-0" />
+                    <div className="w-9 h-9 rounded bg-background border border-border flex items-center justify-center font-mono text-[11px] font-semibold shrink-0">
+                      {p.shortName}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="font-medium text-sm">{preset.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        Category: {preset.category}{preset.description ? ` — ${preset.description}` : ''}
+                      <div className="text-sm truncate">{p.name}</div>
+                      <div className="text-[11px] text-muted-foreground truncate">
+                        {p.category}
+                        {p.lutPath ? ` · LUT${p.lutSize ? ` ${p.lutSize}³` : ''}` : ' · XMP'}
+                        {p.lutPath && !isCompactLUT(p) && ' · legacy'}
+                        {p.intensity !== undefined && p.intensity !== 100 && ` · ${p.intensity}%`}
+                        {p.adjustments && ` · ${Object.keys(p.adjustments).length} adj`}
+                        {converting === p.id && ' · optimizing…'}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 flex-shrink-0">
-                      <Button
-                        variant="ghost" size="icon"
-                        className="w-8 h-8 text-muted-foreground hover:text-foreground"
-                        onClick={() => startEditing(preset)}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost" size="icon"
-                        className="w-8 h-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                        onClick={() => handleDelete(preset.id)}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </div>
+                    <Switch
+                      checked={p.enabled !== false}
+                      onCheckedChange={(v) => toggle(p, v)}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={p.enabled !== false ? 'Disable preset' : 'Enable preset'}
+                    />
                   </div>
-                )}
+                ))}
               </div>
-            ))}
+            )}
           </div>
-        )}
-      </main>
+        </section>
+
+        {/* Editor */}
+        <section className="flex-1 min-h-0 overflow-y-auto border-t lg:border-t-0 border-border">
+          {selected ? (
+            <div className="max-w-2xl mx-auto p-4">
+              <PresetEditor
+                preset={selected}
+                categories={categories}
+                saving={saving}
+                onSave={save}
+                onDelete={() => remove(selected)}
+              />
+            </div>
+          ) : (
+            <div className="h-full min-h-[200px] flex items-center justify-center text-sm text-muted-foreground p-6 text-center">
+              Select a preset to preview and tune it.
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   )
 }
@@ -455,7 +418,7 @@ function TelegramLoginButton({ onAuth }: { onAuth: () => void }) {
         })
         if (res.ok) {
           const data = await res.json()
-          localStorage.setItem('admin_token', data.token)
+          localStorage.setItem(TOKEN_KEY, data.token)
           localStorage.setItem('admin_user', JSON.stringify(data.user))
           onAuth()
         } else {
@@ -469,7 +432,9 @@ function TelegramLoginButton({ onAuth }: { onAuth: () => void }) {
 
     const container = document.getElementById('telegram-login-container')
     container?.appendChild(script)
-    return () => { script.remove() }
+    return () => {
+      script.remove()
+    }
   }, [onAuth])
 
   return <div id="telegram-widget" />

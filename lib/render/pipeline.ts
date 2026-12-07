@@ -277,6 +277,7 @@ export function renderPixels(
   const lutSize = p.lut ? p.lut.size : 0
   const lutWidth = p.lut ? p.lut.width : 0
   const lutScale = (lutSize - 1) / 255
+  const lutMax = lutSize - 1
   const doExposure = settings.exposure !== 0
   const doBrightness = settings.brightness !== 0
   const doContrast = settings.contrast !== 0
@@ -305,14 +306,49 @@ export function renderPixels(
       let b = data[i + 2]
 
       if (lutData) {
-        const li = (((g * lutScale) | 0) * lutWidth + ((r * lutScale) | 0) + ((b * lutScale) | 0) * lutSize) * 4
-        r = r + (lutData[li] - r) * lutFactor
-        g = g + (lutData[li + 1] - g) * lutFactor
-        b = b + (lutData[li + 2] - b) * lutFactor
-        // Original renderer stored the LUT result in 8-bit before adjusting.
-        r = Math.round(r)
-        g = Math.round(g)
-        b = Math.round(b)
+        // Trilinear interpolation between the 8 surrounding grid points, so
+        // small LUTs (16³–33³) don't produce banding.
+        const fr = r * lutScale
+        const fg = g * lutScale
+        const fb = b * lutScale
+        const r0 = fr | 0
+        const g0 = fg | 0
+        const b0 = fb | 0
+        const dr = fr - r0
+        const dg = fg - g0
+        const db = fb - b0
+        const sr = r0 < lutMax ? 4 : 0
+        const sg = g0 < lutMax ? lutWidth * 4 : 0
+        const sb = b0 < lutMax ? lutSize * 4 : 0
+        const p000 = (g0 * lutWidth + r0 + b0 * lutSize) * 4
+        const p100 = p000 + sr
+        const p010 = p000 + sg
+        const p110 = p010 + sr
+        const p001 = p000 + sb
+        const p101 = p001 + sr
+        const p011 = p001 + sg
+        const p111 = p011 + sr
+        const w000 = (1 - dr) * (1 - dg) * (1 - db)
+        const w100 = dr * (1 - dg) * (1 - db)
+        const w010 = (1 - dr) * dg * (1 - db)
+        const w110 = dr * dg * (1 - db)
+        const w001 = (1 - dr) * (1 - dg) * db
+        const w101 = dr * (1 - dg) * db
+        const w011 = (1 - dr) * dg * db
+        const w111 = dr * dg * db
+        const lr =
+          lutData[p000] * w000 + lutData[p100] * w100 + lutData[p010] * w010 + lutData[p110] * w110 +
+          lutData[p001] * w001 + lutData[p101] * w101 + lutData[p011] * w011 + lutData[p111] * w111
+        const lg =
+          lutData[p000 + 1] * w000 + lutData[p100 + 1] * w100 + lutData[p010 + 1] * w010 + lutData[p110 + 1] * w110 +
+          lutData[p001 + 1] * w001 + lutData[p101 + 1] * w101 + lutData[p011 + 1] * w011 + lutData[p111 + 1] * w111
+        const lb =
+          lutData[p000 + 2] * w000 + lutData[p100 + 2] * w100 + lutData[p010 + 2] * w010 + lutData[p110 + 2] * w110 +
+          lutData[p001 + 2] * w001 + lutData[p101 + 2] * w101 + lutData[p011 + 2] * w011 + lutData[p111 + 2] * w111
+        // Rounded to 8-bit: the curve tables below are indexed by integer value.
+        r = Math.round(r + (lr - r) * lutFactor)
+        g = Math.round(g + (lg - g) * lutFactor)
+        b = Math.round(b + (lb - b) * lutFactor)
       }
 
       if (curveR) {
