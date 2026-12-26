@@ -129,7 +129,7 @@ function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
     curves: channelTables(s.curves),
     exposure: s.exposure ? Math.pow(2, s.exposure / 200) : 1,
     brightness: (s.brightness / 100) * 15,
-    contrast: (s.contrast + 100) / 100,
+    contrast: s.contrast / 100,
     highlights: s.highlights / 100,
     shadows: s.shadows / 100,
     whites: (s.whites || 0) / 100,
@@ -170,6 +170,17 @@ function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
     !p.userCurves &&
     !p.mixer
   return p
+}
+
+/**
+ * S-curve contrast (amount -1..1): midtones get steeper or flatter while black
+ * and white stay where they are, so negative contrast doesn't turn into grey haze.
+ * Values pushed out of range by exposure pass through for the highlight sliders.
+ */
+function applyContrast(v: number, amount: number): number {
+  if (v <= 0 || v >= 255) return v
+  const x = v / 255
+  return v + amount * x * (1 - x) * (2 * x - 1) * 255
 }
 
 /** Applies all adjustments to RGBA pixels in place. */
@@ -330,9 +341,9 @@ export function renderPixels(
         b += brightness
       }
       if (doContrast) {
-        r = (r - 127.5) * contrast + 127.5
-        g = (g - 127.5) * contrast + 127.5
-        b = (b - 127.5) * contrast + 127.5
+        r = applyContrast(r, contrast)
+        g = applyContrast(g, contrast)
+        b = applyContrast(b, contrast)
       }
 
       const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b

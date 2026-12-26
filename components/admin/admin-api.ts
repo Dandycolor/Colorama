@@ -54,6 +54,7 @@ export const adminApi = {
     call<ListResponse>("PATCH", "/api/admin/presets", { ids, fields }),
   reorder: (order: string[]) => call<ListResponse>("PUT", "/api/admin/presets", { order }),
   remove: (id: string) => call<ListResponse>("DELETE", "/api/admin/presets", { id }),
+  removeMany: (ids: string[]) => call<ListResponse>("DELETE", "/api/admin/presets", { ids }),
 }
 
 function safeFileName(name: string) {

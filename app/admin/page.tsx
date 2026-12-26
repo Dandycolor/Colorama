@@ -3,9 +3,10 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { ArrowLeft, LogOut, GripVertical, Upload, Zap, Loader2, Search, LayoutGrid, SlidersHorizontal, Bot } from 'lucide-react'
+import { ArrowLeft, LogOut, GripVertical, Trash2, Upload, Zap, Loader2, Search, LayoutGrid, SlidersHorizontal, Bot } from 'lucide-react'
 import type { PresetMetadata } from '@/lib/preset-schema'
 import { cn } from '@/lib/utils'
 import {
@@ -34,6 +35,8 @@ export default function AdminPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [presets, setPresets] = useState<PresetMetadata[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [drafts, setDrafts] = useState<ImportDraft[] | null>(null)
@@ -106,6 +109,8 @@ export default function AdminPage() {
     )
   }, [presets, category, filter, query])
 
+  // Only what is on screen: a hidden preset is never part of a bulk action.
+  const picked = visible.filter((p) => checked.has(p.id))
   const selected = presets.find((p) => p.id === selectedId) ?? null
   const legacy = presets.filter((p) => p.lutPath && !isCompactLUT(p))
   const unnamed = presets.filter(needsName)
@@ -136,12 +141,36 @@ export default function AdminPage() {
     void mutate(() => adminApi.update(p.id, { enabled }))
   }
 
-  const setVisibleEnabled = (enabled: boolean) => {
-    const ids = visible.filter((p) => (p.enabled !== false) !== enabled).map((p) => p.id)
+  const setEnabled = (list: PresetMetadata[], enabled: boolean) => {
+    const ids = list.filter((p) => (p.enabled !== false) !== enabled).map((p) => p.id)
     if (ids.length === 0) return
     const set = new Set(ids)
-    setPresets((list) => list.map((x) => (set.has(x.id) ? { ...x, enabled } : x)))
+    setPresets((all) => all.map((x) => (set.has(x.id) ? { ...x, enabled } : x)))
     void mutate(() => adminApi.updateMany(ids, { enabled }))
+  }
+
+  const check = (id: string, on: boolean) =>
+    setChecked((prev) => {
+      const next = new Set(prev)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
+
+  const removePicked = async () => {
+    const groups = [...new Set(picked.map((p) => p.category))].sort()
+    const count = `${picked.length} preset${picked.length > 1 ? 's' : ''}`
+    const where = `from group${groups.length > 1 ? 's' : ''} ${groups.join(', ')}`
+    if (!confirm(`Delete ${count} ${where}? Their LUT files are deleted too. This can't be undone.`)) return
+    const ids = picked.map((p) => p.id)
+    setDeleting(true)
+    const list = await mutate(() => adminApi.removeMany(ids))
+    setDeleting(false)
+    if (!list) return
+    setChecked(new Set())
+    if (selectedId && ids.includes(selectedId)) setSelectedId(null)
+    // The group is gone: don't leave an empty list behind.
+    if (!list.some((p) => p.category === category)) setCategory('all')
   }
 
   const save = async (fields: Partial<PresetMetadata>) => {
@@ -335,13 +364,35 @@ export default function AdminPage() {
                 </button>
               ))}
               <div className="flex-1" />
-              <button className="text-muted-foreground hover:text-foreground px-1" onClick={() => setVisibleEnabled(true)}>
-                Enable shown
-              </button>
-              <button className="text-muted-foreground hover:text-foreground px-1" onClick={() => setVisibleEnabled(false)}>
-                Disable shown
-              </button>
             </div>
+            {visible.length > 0 && (
+              <div className="flex items-center gap-2 h-7 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer select-none pl-2">
+                  <Checkbox
+                    checked={picked.length === visible.length ? true : picked.length > 0 ? 'indeterminate' : false}
+                    onCheckedChange={(v) => setChecked(v === true ? new Set(visible.map((p) => p.id)) : new Set())}
+                  />
+                  {picked.length > 0
+                    ? `${picked.length} selected`
+                    : `Select all ${visible.length}${category === 'all' ? '' : ` in ${category}`}`}
+                </label>
+                <div className="flex-1" />
+                {picked.length > 0 && (
+                  <>
+                    <button className="text-muted-foreground hover:text-foreground px-1" onClick={() => setEnabled(picked, true)}>
+                      Enable
+                    </button>
+                    <button className="text-muted-foreground hover:text-foreground px-1" onClick={() => setEnabled(picked, false)}>
+                      Disable
+                    </button>
+                    <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={removePicked} disabled={deleting}>
+                      {deleting ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Trash2 className="w-3 h-3 mr-1" />}
+                      Delete {picked.length}
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto p-2">
@@ -381,6 +432,12 @@ export default function AdminPage() {
                       p.enabled === false && 'opacity-60',
                     )}
                   >
+                    <Checkbox
+                      checked={checked.has(p.id)}
+                      onCheckedChange={(v) => check(p.id, v === true)}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`Select ${p.name}`}
+                    />
                     <GripVertical className="w-4 h-4 text-muted-foreground cursor-grab shrink-0" />
                     <div className="w-9 h-9 rounded bg-background border border-border flex items-center justify-center font-mono text-[11px] font-semibold shrink-0">
                       {p.shortName}

@@ -135,24 +135,24 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-// DELETE - remove a preset and its LUT file: { id }
+// DELETE - remove presets and their LUT files: { id } or { ids: [...] } (one write)
 export async function DELETE(request: NextRequest) {
   if (!authorized(request)) return unauthorized()
   try {
-    const { id } = await request.json()
-    if (!id) return NextResponse.json({ error: 'Missing preset ID' }, { status: 400 })
-    let removed: PresetMetadata | undefined
+    const body = await request.json()
+    const ids = new Set<unknown>(Array.isArray(body?.ids) ? body.ids : body?.id ? [body.id] : [])
+    if (ids.size === 0) return NextResponse.json({ error: 'Missing preset ID' }, { status: 400 })
+    let removed: PresetMetadata[] = []
     const presets = await updatePresets((list) => {
-      removed = list.find((p) => p.id === id)
-      return list.filter((p) => p.id !== id)
+      removed = list.filter((p) => ids.has(p.id))
+      return list.filter((p) => !ids.has(p.id))
     })
-    if (!removed) return NextResponse.json({ error: 'Preset not found' }, { status: 404 })
-    const lutPath = removed.lutPath
-    if (lutPath && !presets.some((p) => p.lutPath === lutPath)) {
-      await storage.delete([lutPath]).catch(() => {})
-    }
+    if (removed.length === 0) return NextResponse.json({ error: 'Preset not found' }, { status: 404 })
+    const inUse = new Set(presets.map((p) => p.lutPath))
+    const files = [...new Set(removed.map((p) => p.lutPath))].filter((f): f is string => !!f && !inUse.has(f))
+    if (files.length) await storage.delete(files).catch((err) => console.error('LUT cleanup failed', err))
     return NextResponse.json({ presets })
   } catch (error) {
-    return fail(error, 'Failed to delete preset')
+    return fail(error, 'Failed to delete presets')
   }
 }
