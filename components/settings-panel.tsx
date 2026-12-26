@@ -13,6 +13,7 @@ import { ColorMixer, CurvesEditor } from "./color-tools"
 import { OWN_CATEGORY } from "@/lib/own-presets"
 import { StarButton } from "./star-button"
 import { OwnPresetTools, SavePresetButton, type OwnPresetActions } from "./own-preset-controls"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 
 interface LoadedXMPPreset {
@@ -74,9 +75,10 @@ interface SliderRowProps {
   min?: number
   max?: number
   step?: number
+  disabled?: boolean
 }
 
-function SliderRow({ label, value, onChange, min = -100, max = 100, step = 1 }: SliderRowProps) {
+function SliderRow({ label, value, onChange, min = -100, max = 100, step = 1, disabled = false }: SliderRowProps) {
   const percentage = ((value - min) / (max - min)) * 100
   const isCenter = min < 0 && max > 0
   const centerPercent = isCenter ? ((0 - min) / (max - min)) * 100 : 0
@@ -86,7 +88,7 @@ function SliderRow({ label, value, onChange, min = -100, max = 100, step = 1 }: 
   const fillWidth = isCenter ? Math.abs(percentage - centerPercent) : percentage
 
   return (
-    <div className="flex items-center gap-3 py-1.5">
+    <div className={cn("flex items-center gap-3 py-1.5", disabled && "opacity-40")}>
       <span className="text-xs text-muted-foreground w-20 shrink-0">{label}</span>
       <div className="flex-1 relative h-5 flex items-center">
         {/* Background track */}
@@ -107,11 +109,13 @@ function SliderRow({ label, value, onChange, min = -100, max = 100, step = 1 }: 
           min={min}
           max={max}
           step={step}
+          disabled={disabled}
+          aria-label={label}
           className="slider-input absolute inset-0 w-full"
         />
       </div>
       <span className="text-xs text-foreground w-8 text-right font-mono tabular-nums">
-        {value > 0 ? `+${value}` : value}
+        {disabled ? "–" : value > 0 ? `+${value}` : value}
       </span>
     </div>
   )
@@ -337,6 +341,10 @@ export function SettingsPanel({
     { id: "adjust" as const, title: "Adjust", icon: SlidersHorizontal },
     { id: "effects" as const, title: "Effects", icon: Circle },
   ]
+  const selectedPreset = presets.find((p) => p.id === selectedPresetId) ?? null
+  const filterTitle = selectedPreset
+    ? [selectedPreset.name, selectedPreset.title].filter((t, i, all) => t && all.indexOf(t) === i).join(" · ")
+    : currentXMP?.name || photo.settings.lutName || "No filter"
   const activeTitle = tabs.find((t) => t.id === activeTab)?.title ?? ""
 
   return (
@@ -384,17 +392,12 @@ export function SettingsPanel({
           <div className="pb-2">
             <SavePresetButton onSave={ownPresets.onSave} className="px-5 pb-4" />
             <PresetList
-              ownPresets={ownPresets}
               favourites={favourites}
               onToggleFavourite={onToggleFavourite}
               presets={presets}
               categories={categories}
               selectedId={selectedPresetId}
-              settings={photo.settings}
               onSelect={handleSelectPreset}
-              onChange={(s) => onUpdateSettings(photo.id, s)}
-              onApplyToAll={onApplyPresetToAll}
-              onAutoNow={onAutoStrengthNow}
             />
 
             <Section title="Your files" defaultOpen={loadedLuts.length + loadedXMPPresets.length > 0}>
@@ -689,7 +692,19 @@ export function SettingsPanel({
         )}
       </div>
 
-      {/* Footer buttons - fixed, no shrink */}
+      {/* Fixed footer: the filter's settings under the preset list, export elsewhere */}
+      {activeTab === "gallery" ? (
+        <FilterSettings
+          preset={selectedPreset}
+          title={filterTitle}
+          settings={photo.settings}
+          onChange={(changes) => onUpdateSettings(photo.id, changes)}
+          onApplyToAll={selectedPreset ? () => onApplyPresetToAll(selectedPreset) : undefined}
+          onAutoNow={onAutoStrengthNow}
+          onReset={onResetSettings && (() => onResetSettings(photo.id))}
+          ownPresets={ownPresets}
+        />
+      ) : (
       <div className="p-3 border-t border-border space-y-2 shrink-0">
         {onResetSettings && (
           <Button
@@ -714,6 +729,7 @@ export function SettingsPanel({
           )}
         </div>
       </div>
+      )}
       </div>
 
       {/* Vertical tab rail */}
@@ -749,14 +765,21 @@ export function SettingsPanel({
           </button>
         )}
         {onExportCurrent && (
-          <button
-            onClick={onExportCurrent}
-            className="w-9 h-9 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50"
-            title="Export"
-            aria-label="Export"
-          >
-            <Share className="w-[18px] h-[18px]" />
-          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                className="w-9 h-9 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                title="Export"
+                aria-label="Export"
+              >
+                <Share className="w-[18px] h-[18px]" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="left" align="start">
+              <DropdownMenuItem onClick={onExportCurrent}>Export this photo</DropdownMenuItem>
+              {onExportAll && <DropdownMenuItem onClick={onExportAll}>Export all photos</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </nav>
     </div>
@@ -778,12 +801,7 @@ interface PresetListProps {
   presets: Preset[]
   categories: { id: string; name: string }[]
   selectedId: string | null
-  settings: PhotoSettings
   onSelect: (preset: Preset) => void
-  onChange: (settings: Partial<PhotoSettings>) => void
-  onApplyToAll: (preset: Preset) => void
-  onAutoNow?: () => void
-  ownPresets: OwnPresetActions
   favourites: ReadonlySet<string>
   onToggleFavourite: (id: string) => void
 }
@@ -792,12 +810,7 @@ function PresetList({
   presets,
   categories,
   selectedId,
-  settings,
   onSelect,
-  onChange,
-  onApplyToAll,
-  onAutoNow,
-  ownPresets,
   favourites,
   onToggleFavourite,
 }: PresetListProps) {
@@ -878,16 +891,6 @@ function PresetList({
                     )}
                   />
                   </div>
-                  {selected && (
-                    <PresetControls
-                      preset={preset}
-                      settings={settings}
-                      onChange={onChange}
-                      onApplyToAll={() => onApplyToAll(preset)}
-                      onAutoNow={onAutoNow}
-                      ownPresets={ownPresets}
-                    />
-                  )}
                 </li>
               )
             })}
@@ -898,55 +901,74 @@ function PresetList({
   )
 }
 
-function PresetControls({
+/**
+ * Settings of the chosen filter, pinned below the list. The height never
+ * changes, so clicking through presets doesn't move the list.
+ */
+function FilterSettings({
   preset,
+  title,
   settings,
   onChange,
   onApplyToAll,
   onAutoNow,
+  onReset,
   ownPresets,
 }: {
-  preset: Preset
+  preset: Preset | null
+  title: string
   settings: PhotoSettings
   onChange: (settings: Partial<PhotoSettings>) => void
-  onApplyToAll: () => void
+  onApplyToAll?: () => void
   onAutoNow?: () => void
+  onReset?: () => void
   ownPresets: OwnPresetActions
 }) {
-  const hasLut = !!(preset.own ? preset.own.lutData : preset.lutPath)
+  const hasLut = !!settings.lutData
+  const link = "text-[11px] text-muted-foreground hover:text-foreground transition-colors"
   return (
-    <div className="pt-1 pb-3">
-      {hasLut && (
-        <>
-          <SliderRow
-            label="Strength"
-            value={Math.round(settings.lutIntensity)}
-            onChange={(v) => onChange({ lutIntensity: v, lutAuto: false })}
-            min={0}
-          />
-          <div className="flex items-center gap-2 -mt-1 mb-1 pl-[92px]">
+    <div className="shrink-0 border-t border-border pl-5 pr-3 pt-3 pb-2">
+      <div className="flex items-center gap-3 h-5 mb-1">
+        <span className="flex-1 truncate text-[13px] font-medium text-foreground">{title}</span>
+        {onApplyToAll && (
+          <button onClick={onApplyToAll} className={cn(link, "flex items-center gap-1 shrink-0")}>
+            <Check className="w-3 h-3" />
+            Apply to all photos
+          </button>
+        )}
+      </div>
+      <SliderRow
+        label="Strength"
+        value={hasLut ? Math.round(settings.lutIntensity) : 0}
+        onChange={(v) => onChange({ lutIntensity: v, lutAuto: false })}
+        min={0}
+        disabled={!hasLut}
+      />
+      <div className="flex items-center gap-2 h-4 -mt-1 mb-1 pl-[92px]">
+        {hasLut && (
+          <>
             <span className="flex-1 text-[11px] text-muted-foreground truncate">
               {settings.lutAuto ? `Auto · ${autoReasonText(settings.lutAutoReason)}` : "Manual"}
             </span>
             {onAutoNow && !settings.lutAuto && (
-              <button onClick={onAutoNow} className="text-[11px] text-muted-foreground hover:text-foreground">
+              <button onClick={onAutoNow} className={link} title="Pick the strength from this photo">
                 Auto
               </button>
             )}
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
       <SliderRow label="Contrast" value={settings.contrast} onChange={(v) => onChange({ contrast: v })} />
       <SliderRow label="Color" value={settings.saturation} onChange={(v) => onChange({ saturation: v })} />
       <SliderRow label="Warmth" value={settings.temperature} onChange={(v) => onChange({ temperature: v })} />
-      <button
-        onClick={onApplyToAll}
-        className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-      >
-        <Check className="w-3 h-3" />
-        Apply to all photos
-      </button>
-      {preset.own && <OwnPresetTools preset={preset} actions={ownPresets} className="mt-1" />}
+      <div className="flex items-center gap-4 h-8">
+        {preset?.own && <OwnPresetTools key={preset.id} preset={preset} actions={ownPresets} className="flex-1 min-w-0" />}
+        {onReset && (
+          <button onClick={onReset} className={cn(link, "ml-auto shrink-0")}>
+            Reset all
+          </button>
+        )}
+      </div>
     </div>
   )
 }
