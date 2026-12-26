@@ -46,6 +46,10 @@ async function makeThumbnail(file: File): Promise<Blob | null> {
 
 /** Settings a preset applies, with its LUT downloaded (cached per session). */
 export async function presetToSettings(preset: Preset): Promise<Partial<PhotoSettings>> {
+  if (preset.own) {
+    const { crop: _, ...look } = preset.own
+    return { ...look, lutAuto: false, lutAutoReason: undefined }
+  }
   const lut = preset.lutPath ? await loadLUTFromUrl(preset.lutPath) : null
   return presetSettings(preset, lut ? lut.data : null)
 }
@@ -67,6 +71,35 @@ export async function adaptStrength(
   })
   if (!result) return {}
   return { lutIntensity: result.strength, lutAuto: true, lutAutoReason: result.limitedBy }
+}
+
+/**
+ * Settings holding only the LUT. Measuring with these keeps manual changes out
+ * of auto strength, which would otherwise work against them.
+ */
+function bareLut(s: Partial<PhotoSettings>): PhotoSettings {
+  return {
+    ...defaultSettings,
+    lutData: s.lutData ?? null,
+    lutName: s.lutName ?? null,
+    lutMaxIntensity: s.lutMaxIntensity,
+  }
+}
+
+/** Everything a preset sets on this photo, with auto strength when enabled. */
+export async function presetSettingsFor(
+  photo: Pick<Photo, "id" | "file" | "exif">,
+  preset: Preset,
+  auto: boolean,
+): Promise<Partial<PhotoSettings>> {
+  const base = await presetToSettings(preset)
+  if (!auto || !base.lutData) return base
+  try {
+    return { ...base, ...(await adaptStrength(photo, preset.own ? bareLut(base) : { ...defaultSettings, ...base })) }
+  } catch (error) {
+    console.error("Auto strength failed:", error)
+    return base
+  }
 }
 
 export function usePhotoEditor() {
@@ -364,31 +397,19 @@ export function usePhotoEditor() {
     [updatePhotoSettings],
   )
 
-  /** Preset settings for one photo, with auto strength when enabled. */
-  const settingsFor = useCallback(async (photo: Photo, base: Partial<PhotoSettings>) => {
-    if (!autoRef.current || !base.lutData) return base
-    try {
-      return { ...base, ...(await adaptStrength(photo, { ...photo.settings, ...base } as PhotoSettings)) }
-    } catch (error) {
-      console.error("Auto strength failed:", error)
-      return base
-    }
-  }, [])
-
   const applyPresetToAll = useCallback(
     async (preset: Preset) => {
       try {
-        const base = await presetToSettings(preset)
         // Batch: the look is the same, the strength adapts to every photo.
         const group = crypto.randomUUID()
         for (const photo of photosRef.current) {
-          updatePhotoSettings(photo.id, await settingsFor(photo, base), group)
+          updatePhotoSettings(photo.id, await presetSettingsFor(photo, preset, autoRef.current), group)
         }
       } catch (error) {
         console.error("Failed to apply preset:", error)
       }
     },
-    [settingsFor, updatePhotoSettings],
+    [updatePhotoSettings],
   )
 
   const applyPresetToSelected = useCallback(
@@ -396,12 +417,12 @@ export function usePhotoEditor() {
       const photo = photosRef.current.find((p) => p.id === selectedPhotoId)
       if (!photo) return
       try {
-        updatePhotoSettings(photo.id, await settingsFor(photo, await presetToSettings(preset)))
+        updatePhotoSettings(photo.id, await presetSettingsFor(photo, preset, autoRef.current))
       } catch (error) {
         console.error("Failed to apply preset:", error)
       }
     },
-    [selectedPhotoId, settingsFor, updatePhotoSettings],
+    [selectedPhotoId, updatePhotoSettings],
   )
 
   /** "Auto" button next to the strength slider. */
@@ -420,6 +441,14 @@ export function usePhotoEditor() {
       updatePhotoSettings(id, { ...defaultSettings })
     },
     [updatePhotoSettings],
+  )
+
+  /** Marks the photo as using a preset that was just saved from it. Not an edit, so not an undo step. */
+  const linkPreset = useCallback(
+    (id: string, presetId: string) => {
+      mutate((prev) => prev.map((p) => (p.id === id ? { ...p, settings: { ...p.settings, presetId } } : p)))
+    },
+    [mutate],
   )
 
   /** Back to the unedited colours; the crop stays. */
@@ -447,14 +476,8 @@ export function usePhotoEditor() {
       const { crop: _, ...edits } = copiedEdits.settings
       const group = crypto.randomUUID()
       // An automatic strength was chosen for the copied photo, so it is scaled
-      // by how much more or less of the bare LUT the other photo takes. Manual
-      // changes stay out of the measurement, or auto would work against them.
-      const bareLut: PhotoSettings = {
-        ...defaultSettings,
-        lutData: edits.lutData,
-        lutName: edits.lutName,
-        lutMaxIntensity: edits.lutMaxIntensity,
-      }
+      // by how much more or less of the bare LUT the other photo takes.
+      const lutOnly = bareLut(edits)
       let reference: Promise<Partial<PhotoSettings>> | null = null
       for (const id of ids) {
         const photo = photosRef.current.find((p) => p.id === id)
@@ -465,8 +488,8 @@ export function usePhotoEditor() {
         let adapted: Partial<PhotoSettings> = {}
         if (edits.lutAuto) {
           try {
-            reference ??= adaptStrength(copiedEdits, bareLut)
-            const [from, to] = await Promise.all([reference, adaptStrength(photo, bareLut)])
+            reference ??= adaptStrength(copiedEdits, lutOnly)
+            const [from, to] = await Promise.all([reference, adaptStrength(photo, lutOnly)])
             if (from.lutIntensity && to.lutIntensity !== undefined) {
               const scaled = Math.round((edits.lutIntensity * to.lutIntensity) / from.lutIntensity)
               adapted = { ...to, lutIntensity: Math.min(edits.lutMaxIntensity ?? 100, scaled) }
@@ -507,6 +530,7 @@ export function usePhotoEditor() {
     setAutoStrength,
     resetSettings,
     resetLook,
+    linkPreset,
     copiedFrom: copiedEdits?.name ?? null,
     copyEdits,
     pasteEditsToSelected,

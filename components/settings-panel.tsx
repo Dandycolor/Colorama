@@ -9,6 +9,8 @@ import { parseXMPPreset } from "@/lib/xmp-parser"
 import { parseLUT } from "@/lib/lut-parser"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { OWN_CATEGORY } from "@/lib/own-presets"
+import { OwnPresetTools, SavePresetButton, type OwnPresetActions } from "./own-preset-controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 
 interface LoadedXMPPreset {
@@ -34,6 +36,7 @@ interface SettingsPanelProps {
   onApplyXMPToAll?: (index: number) => void
   presets: Preset[]
   categories?: { id: string; name: string }[]
+  ownPresets: OwnPresetActions
   showPresetGrid?: boolean
   onTogglePresetGrid?: () => void
   onCrop?: () => void
@@ -247,6 +250,7 @@ export function SettingsPanel({
   onApplyPresetToSelected,
   presets,
   categories = [{ id: 'all', name: 'All' }],
+  ownPresets,
   onExportAll,
   onExportCurrent,
   onResetSettings,
@@ -464,7 +468,9 @@ export function SettingsPanel({
         {/* Presets tab */}
         {activeTab === "gallery" && (
           <div className="pb-2">
+            <SavePresetButton onSave={ownPresets.onSave} className="px-5 pb-4" />
             <PresetList
+              ownPresets={ownPresets}
               presets={presets}
               categories={categories}
               selectedId={selectedPresetId}
@@ -794,6 +800,7 @@ interface PresetListProps {
   onChange: (settings: Partial<PhotoSettings>) => void
   onApplyToAll: (preset: Preset) => void
   onAutoNow?: () => void
+  ownPresets: OwnPresetActions
 }
 
 function PresetList({
@@ -805,6 +812,7 @@ function PresetList({
   onChange,
   onApplyToAll,
   onAutoNow,
+  ownPresets,
 }: PresetListProps) {
   const groups = useMemo(() => {
     const order = categories.filter((c) => c.id !== "all")
@@ -825,6 +833,9 @@ function PresetList({
     return <p className="px-5 py-6 text-xs text-muted-foreground">No presets yet — add them in the admin.</p>
   }
 
+  // The user's group has its own colour, so adding it leaves the others as they were.
+  const colorOffset = groups.some((g) => g.id === OWN_CATEGORY) ? 1 : 0
+
   return (
     <div className="pl-5 pr-3">
       {groups.map((group, gi) => (
@@ -835,7 +846,7 @@ function PresetList({
           <ul className="space-y-1">
             {group.items.map((preset, i) => {
               const selected = preset.id === selectedId
-              const color = chipColor(gi, i)
+              const color = preset.own ? "hsl(40 12% 82%)" : chipColor(gi - colorOffset, i)
               return (
                 <li key={preset.id}>
                   <button
@@ -868,6 +879,7 @@ function PresetList({
                       onChange={onChange}
                       onApplyToAll={() => onApplyToAll(preset)}
                       onAutoNow={onAutoNow}
+                      ownPresets={ownPresets}
                     />
                   )}
                 </li>
@@ -886,14 +898,16 @@ function PresetControls({
   onChange,
   onApplyToAll,
   onAutoNow,
+  ownPresets,
 }: {
   preset: Preset
   settings: PhotoSettings
   onChange: (settings: Partial<PhotoSettings>) => void
   onApplyToAll: () => void
   onAutoNow?: () => void
+  ownPresets: OwnPresetActions
 }) {
-  const hasLut = !!preset.lutPath
+  const hasLut = !!(preset.own ? preset.own.lutData : preset.lutPath)
   return (
     <div className="pt-1 pb-3">
       {hasLut && (
@@ -926,6 +940,7 @@ function PresetControls({
         <Check className="w-3 h-3" />
         Apply to all photos
       </button>
+      {preset.own && <OwnPresetTools preset={preset} actions={ownPresets} className="mt-1" />}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 // Preset type definition — all presets are managed via Admin Panel
-import type { ToneCurves, HSLSettings, SplitToning } from "./types"
+import type { ToneCurves, HSLSettings, PhotoSettings, SplitToning } from "./types"
 
 export interface Preset {
   id: string
@@ -30,6 +30,8 @@ export interface Preset {
   curves?: Partial<ToneCurves>
   hsl?: Partial<HSLSettings>
   splitToning?: Partial<SplitToning>
+  /** Saved by the user from the editor: the complete look, used instead of the fields above. */
+  own?: PhotoSettings
 }
 
 // No built-in presets — all presets are uploaded via Admin Panel

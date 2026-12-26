@@ -9,6 +9,7 @@ import { parseXMPPreset } from "@/lib/xmp-parser"
 import { parseLUT } from "@/lib/lut-parser"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { OwnPresetTools, SavePresetButton, type OwnPresetActions } from "./own-preset-controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 
 interface LoadedXMPPreset {
@@ -32,6 +33,7 @@ interface MobileSettingsProps {
   onExportAll?: () => void // Added Export All handler
   presets: Preset[]
   categories?: { id: string; name: string }[]
+  ownPresets: OwnPresetActions
   showPresetGrid?: boolean
   onTogglePresetGrid?: () => void
   onCrop?: () => void
@@ -101,6 +103,7 @@ export function MobileSettings({
   onExportAll, // Added
   presets,
   categories: categoriesProp = [{ id: 'all', name: 'All' }],
+  ownPresets,
   showPresetGrid = false,
   onTogglePresetGrid,
   onAutoStrengthNow,
@@ -117,11 +120,13 @@ export function MobileSettings({
   useEffect(() => setSelectedPresetId(photoPresetId), [photoPresetId])
 
   const filteredPresets = useMemo(() => {
-    if (selectedPresetCategory === "all") return presets
+    // "all" also covers a category that no longer exists (the last own preset was deleted).
+    if (!categoriesProp.some((c) => c.id === selectedPresetCategory && c.id !== "all")) return presets
     return presets.filter((p) => p.category === selectedPresetCategory)
-  }, [presets, selectedPresetCategory])
+  }, [presets, selectedPresetCategory, categoriesProp])
 
   const categories = useMemo(() => categoriesProp, [categoriesProp])
+  const selectedOwn = presets.find((p) => p.own && p.id === selectedPresetId)
 
   const handleFileUpload = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -299,12 +304,21 @@ export function MobileSettings({
                       selectedPresetId === preset.id ? "bg-muted ring-1 ring-foreground/30" : "hover:bg-muted/50",
                     )}
                   >
-                    <span className="text-xs font-medium">{preset.name}</span>
+                    <span className="text-xs font-medium max-w-[120px] truncate">
+                      {preset.own ? preset.title : preset.name}
+                    </span>
                     {preset.curves && <div className="w-1.5 h-1.5 rounded-full bg-blue-400" />}
                   </button>
                 ))}
               </div>
             </div>
+
+            {photo && (
+              <div className="px-3 mb-3 space-y-2">
+                {selectedOwn && <OwnPresetTools key={selectedOwn.id} preset={selectedOwn} actions={ownPresets} />}
+                <SavePresetButton onSave={ownPresets.onSave} />
+              </div>
+            )}
 
             {/* LUT & XMP Files section */}
             <Collapsible defaultOpen className="border-t border-border">

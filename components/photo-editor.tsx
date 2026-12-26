@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Redo2, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { isTextField } from "@/lib/utils"
@@ -15,6 +15,9 @@ import { MobileSettings } from "./mobile-settings"
 import { exportImage } from "@/lib/render/renderer"
 import type { LoadedLUT, Photo, PhotoSettings } from "@/lib/types"
 import { usePresets } from "@/hooks/use-presets"
+import { useOwnPresets } from "@/hooks/use-own-presets"
+import { OWN_CATEGORY } from "@/lib/own-presets"
+import type { OwnPresetActions } from "./own-preset-controls"
 import JSZip from "jszip"
 import { useMediaQuery } from "@/hooks/use-media-query"
 
@@ -61,6 +64,7 @@ export function PhotoEditor() {
     setAutoStrength,
     resetSettings,
     resetLook,
+    linkPreset,
     copiedFrom,
     copyEdits,
     pasteEditsToSelected,
@@ -69,7 +73,24 @@ export function PhotoEditor() {
 
   const [loadedLuts, setLoadedLuts] = useState<LoadedLUT[]>([])
   const [loadedXMPPresets, setLoadedXMPPresets] = useState<LoadedXMPPreset[]>([])
-  const { presets, categories } = usePresets()
+  const { presets: sharedPresets, categories: sharedCategories } = usePresets()
+  const own = useOwnPresets()
+  const presets = useMemo(() => [...own.presets, ...sharedPresets], [own.presets, sharedPresets])
+  const categories = useMemo(() => {
+    if (!own.presets.length) return sharedCategories
+    const [all, ...rest] = sharedCategories
+    return [all, { id: OWN_CATEGORY, name: "Yours" }, ...rest]
+  }, [own.presets.length, sharedCategories])
+  const ownActions: OwnPresetActions = {
+    onSave: async (name) => {
+      if (!selectedPhoto) return
+      const id = await own.create(name, selectedPhoto.settings)
+      if (id) linkPreset(selectedPhoto.id, id)
+    },
+    onRename: own.rename,
+    onUpdate: async (id) => !!selectedPhoto && own.update(id, selectedPhoto.settings),
+    onDelete: own.remove,
+  }
 
   const isMobile = useMediaQuery("(max-width: 768px)")
   const [showPresetGrid, setShowPresetGrid] = useState(false)
@@ -272,6 +293,7 @@ export function PhotoEditor() {
             onExportAll={handleExportAll}
             presets={presets}
             categories={categories}
+            ownPresets={ownActions}
             showPresetGrid={showPresetGrid}
             onTogglePresetGrid={togglePresetGrid}
         onCrop={openCrop}
@@ -324,6 +346,7 @@ export function PhotoEditor() {
         onExportCurrent={handleExportCurrent}
         presets={presets}
         categories={categories}
+        ownPresets={ownActions}
         showPresetGrid={showPresetGrid}
         onTogglePresetGrid={togglePresetGrid}
         onCrop={openCrop}

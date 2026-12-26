@@ -3,7 +3,7 @@
 import { useMemo } from "react"
 import { X } from "lucide-react"
 import { PresetGrid, type PresetGridItem } from "./preset-grid"
-import { adaptStrength, presetToSettings } from "@/hooks/use-photo-editor"
+import { presetSettingsFor } from "@/hooks/use-photo-editor"
 import { defaultSettings, type Photo } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 
@@ -35,12 +35,12 @@ export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose,
       },
       ...presets.map((p) => ({
         id: p.id,
-        label: p.name,
+        label: p.own ? (p.title ?? p.name) : p.name,
         sublabel: p.description,
         settingsKey: JSON.stringify([p, !!autoStrength]),
         getSettings: async () => {
-          const s = { ...defaultSettings, ...(await presetToSettings(p)) }
-          return autoStrength && photo ? { ...s, ...(await adaptStrength(photo, s)) } : s
+          if (!photo) return defaultSettings
+          return { ...defaultSettings, ...(await presetSettingsFor(photo, p, !!autoStrength)) }
         },
         active: p.id === activeId,
         showStrength: true,
