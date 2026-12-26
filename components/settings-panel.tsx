@@ -3,13 +3,15 @@
 import type React from "react"
 import { Crop, Check, ChevronDown, Upload, X, Trash2, Circle, LayoutGrid, Rows3, SlidersHorizontal, Share } from "lucide-react"
 import { useState, useCallback, useMemo, useEffect } from "react"
-import type { Photo, PhotoSettings, LoadedLUT, HSLSettings, CurvePoint } from "@/lib/types"
+import type { Photo, PhotoSettings, LoadedLUT } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 import { parseXMPPreset } from "@/lib/xmp-parser"
 import { parseLUT } from "@/lib/lut-parser"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { ColorMixer, CurvesEditor } from "./color-tools"
 import { OWN_CATEGORY } from "@/lib/own-presets"
+import { StarButton } from "./star-button"
 import { OwnPresetTools, SavePresetButton, type OwnPresetActions } from "./own-preset-controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 
@@ -37,6 +39,8 @@ interface SettingsPanelProps {
   presets: Preset[]
   categories?: { id: string; name: string }[]
   ownPresets: OwnPresetActions
+  favourites: ReadonlySet<string>
+  onToggleFavourite: (id: string) => void
   showPresetGrid?: boolean
   onTogglePresetGrid?: () => void
   onCrop?: () => void
@@ -149,93 +153,6 @@ function Section({ title, children, defaultOpen = true, action }: SectionProps) 
   )
 }
 
-function CurveEditor({
-  curve,
-  onChange,
-  color = "white",
-}: {
-  curve: CurvePoint[]
-  onChange: (curve: CurvePoint[]) => void
-  color?: string
-}) {
-  const [dragging, setDragging] = useState<number | null>(null)
-
-  const handleMouseDown = (index: number) => {
-    setDragging(index)
-  }
-
-  const handleMouseUp = () => {
-    setDragging(null)
-  }
-
-  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (dragging === null || dragging === 0 || dragging === curve.length - 1) return
-
-    const svg = e.currentTarget
-    const rect = svg.getBoundingClientRect()
-    const x = Math.max(0, Math.min(255, ((e.clientX - rect.left) / rect.width) * 255))
-    const y = Math.max(0, Math.min(255, 255 - ((e.clientY - rect.top) / rect.height) * 255))
-
-    const newCurve = [...curve]
-    newCurve[dragging] = { x: Math.round(x), y: Math.round(y) }
-    onChange(newCurve)
-  }
-
-  const pathData = curve
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${(p.x / 255) * 100} ${100 - (p.y / 255) * 100}`)
-    .join(" ")
-
-  return (
-    <svg
-      viewBox="0 0 100 100"
-      className="w-full aspect-square bg-black/30 rounded border border-border cursor-crosshair"
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
-    >
-      {/* Grid */}
-      <line x1="25" y1="0" x2="25" y2="100" stroke="currentColor" strokeOpacity="0.1" />
-      <line x1="50" y1="0" x2="50" y2="100" stroke="currentColor" strokeOpacity="0.1" />
-      <line x1="75" y1="0" x2="75" y2="100" stroke="currentColor" strokeOpacity="0.1" />
-      <line x1="0" y1="25" x2="100" y2="25" stroke="currentColor" strokeOpacity="0.1" />
-      <line x1="0" y1="50" x2="100" y2="50" stroke="currentColor" strokeOpacity="0.1" />
-      <line x1="0" y1="75" x2="100" y2="75" stroke="currentColor" strokeOpacity="0.1" />
-
-      {/* Diagonal reference */}
-      <line x1="0" y1="100" x2="100" y2="0" stroke="currentColor" strokeOpacity="0.2" strokeDasharray="2 2" />
-
-      {/* Curve */}
-      <path d={pathData} fill="none" stroke={color} strokeWidth="1.5" />
-
-      {/* Points */}
-      {curve.map((p, i) => (
-        <circle
-          key={i}
-          cx={(p.x / 255) * 100}
-          cy={100 - (p.y / 255) * 100}
-          r={i === dragging ? 4 : 3}
-          fill={color}
-          stroke="black"
-          strokeWidth="1"
-          className={cn("cursor-pointer", i === 0 || i === curve.length - 1 ? "opacity-50" : "")}
-          onMouseDown={() => handleMouseDown(i)}
-        />
-      ))}
-    </svg>
-  )
-}
-
-const hslChannels = [
-  { key: "red", label: "R", color: "#ef4444" },
-  { key: "orange", label: "O", color: "#f97316" },
-  { key: "yellow", label: "Y", color: "#eab308" },
-  { key: "green", label: "G", color: "#22c55e" },
-  { key: "aqua", label: "A", color: "#06b6d4" },
-  { key: "blue", label: "B", color: "#3b82f6" },
-  { key: "purple", label: "P", color: "#a855f7" },
-  { key: "magenta", label: "M", color: "#ec4899" },
-] as const
-
 export function SettingsPanel({
   photo,
   onUpdateSettings,
@@ -251,6 +168,8 @@ export function SettingsPanel({
   presets,
   categories = [{ id: 'all', name: 'All' }],
   ownPresets,
+  favourites,
+  onToggleFavourite,
   onExportAll,
   onExportCurrent,
   onResetSettings,
@@ -265,9 +184,6 @@ export function SettingsPanel({
   const [selectedXMPIndex, setSelectedXMPIndex] = useState<number | null>(null)
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<"gallery" | "adjust" | "effects">("gallery")
-  const [editingLutSettings, setEditingLutSettings] = useState(false)
-  const [activeCurveChannel, setActiveCurveChannel] = useState<"rgb" | "red" | "green" | "blue">("rgb")
-  const [activeHslChannel, setActiveHslChannel] = useState<keyof HSLSettings>("red")
 
   // Presets can also be applied from the grid view: follow the photo's preset.
   const photoPresetId = photo?.settings.presetId ?? null
@@ -307,7 +223,6 @@ export function SettingsPanel({
       setSelectedXMPIndex(index)
       setSelectedLutIndex(null)
       setSelectedPresetId(null)
-      setEditingLutSettings(false)
 
       const xmpPreset = loadedXMPPresets[index]
       onUpdateSettings(photo.id, xmpPreset.settings)
@@ -385,7 +300,6 @@ export function SettingsPanel({
       setSelectedPresetId(preset.id)
       setSelectedLutIndex(null)
       setSelectedXMPIndex(null)
-      setEditingLutSettings(false)
       // LUT download + parse is cached per preset, so re-selecting is instant.
       onApplyPresetToSelected?.(preset)
     },
@@ -471,6 +385,8 @@ export function SettingsPanel({
             <SavePresetButton onSave={ownPresets.onSave} className="px-5 pb-4" />
             <PresetList
               ownPresets={ownPresets}
+              favourites={favourites}
+              onToggleFavourite={onToggleFavourite}
               presets={presets}
               categories={categories}
               selectedId={selectedPresetId}
@@ -672,6 +588,22 @@ export function SettingsPanel({
               />
             </Section>
 
+            <Section title="Curves" defaultOpen={false}>
+              <CurvesEditor
+                key={photo.id}
+                value={photo.settings.userCurves}
+                onChange={(userCurves) => onUpdateSettings(photo.id, { userCurves })}
+              />
+            </Section>
+
+            <Section title="Color mixer" defaultOpen={false}>
+              <ColorMixer
+                value={photo.settings.userHsl}
+                onChange={(userHsl) => onUpdateSettings(photo.id, { userHsl })}
+                Row={SliderRow}
+              />
+            </Section>
+
             <Section title="Detail" defaultOpen={false}>
               <SliderRow label="Clarity" value={photo.settings.clarity} onChange={(v) => updateSetting("clarity", v)} />
               <SliderRow
@@ -801,6 +733,8 @@ interface PresetListProps {
   onApplyToAll: (preset: Preset) => void
   onAutoNow?: () => void
   ownPresets: OwnPresetActions
+  favourites: ReadonlySet<string>
+  onToggleFavourite: (id: string) => void
 }
 
 function PresetList({
@@ -813,8 +747,10 @@ function PresetList({
   onApplyToAll,
   onAutoNow,
   ownPresets,
+  favourites,
+  onToggleFavourite,
 }: PresetListProps) {
-  const groups = useMemo(() => {
+  const { groups, colors } = useMemo(() => {
     const order = categories.filter((c) => c.id !== "all")
     const byCat = new Map<string, Preset[]>()
     for (const p of presets) {
@@ -826,32 +762,42 @@ function PresetList({
     const rest = [...byCat.keys()]
       .filter((id) => !order.some((c) => c.id === id))
       .map((id) => ({ id, name: id, items: byCat.get(id)! }))
-    return [...known, ...rest]
-  }, [presets, categories])
+    const all = [...known, ...rest]
+    // Colours come from the home group, so starring a preset never recolours the
+    // list. The user's own group has a colour apart and doesn't count.
+    const colors = new Map<string, string>()
+    all
+      .filter((g) => g.id !== OWN_CATEGORY)
+      .forEach((g, gi) => g.items.forEach((p, i) => colors.set(p.id, chipColor(gi, i))))
+    const starred = presets.filter((p) => favourites.has(p.id))
+    const groups = all
+      .map((g) => ({ ...g, items: g.items.filter((p) => !favourites.has(p.id)) }))
+      .filter((g) => g.items.length > 0)
+    if (starred.length) groups.unshift({ id: "favourites", name: "Favourites", items: starred })
+    return { groups, colors }
+  }, [presets, categories, favourites])
 
   if (!presets.length) {
     return <p className="px-5 py-6 text-xs text-muted-foreground">No presets yet — add them in the admin.</p>
   }
 
-  // The user's group has its own colour, so adding it leaves the others as they were.
-  const colorOffset = groups.some((g) => g.id === OWN_CATEGORY) ? 1 : 0
-
   return (
     <div className="pl-5 pr-3">
-      {groups.map((group, gi) => (
+      {groups.map((group) => (
         <section key={group.id} className="pb-4">
           {groups.length > 1 && (
             <h3 className="text-[13px] font-semibold text-foreground pt-1 pb-2">{group.name}</h3>
           )}
           <ul className="space-y-1">
-            {group.items.map((preset, i) => {
+            {group.items.map((preset) => {
               const selected = preset.id === selectedId
-              const color = preset.own ? "hsl(40 12% 82%)" : chipColor(gi - colorOffset, i)
+              const color = colors.get(preset.id) ?? "hsl(40 12% 82%)"
               return (
                 <li key={preset.id}>
+                  <div className="flex items-center group/row">
                   <button
                     onClick={() => onSelect(preset)}
-                    className="w-full flex items-center gap-3 py-1 text-left group"
+                    className="flex-1 min-w-0 flex items-center gap-3 py-1 text-left group"
                     title={preset.description}
                   >
                     <span
@@ -872,6 +818,15 @@ function PresetList({
                       {preset.title || preset.name}
                     </span>
                   </button>
+                  <StarButton
+                    on={favourites.has(preset.id)}
+                    onToggle={() => onToggleFavourite(preset.id)}
+                    className={cn(
+                      "text-muted-foreground hover:text-foreground transition-opacity focus-visible:opacity-100",
+                      !favourites.has(preset.id) && !selected && "opacity-0 group-hover/row:opacity-100",
+                    )}
+                  />
+                  </div>
                   {selected && (
                     <PresetControls
                       preset={preset}

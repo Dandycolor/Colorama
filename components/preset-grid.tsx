@@ -9,6 +9,7 @@ import { Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { loadThumbSource, renderThumb } from "@/lib/render/renderer"
 import type { PhotoSettings } from "@/lib/types"
+import { StarButton } from "./star-button"
 import { cropKey, type Crop } from "@/lib/crop"
 
 export interface PresetGridItem {
@@ -23,6 +24,8 @@ export interface PresetGridItem {
   badge?: string
   /** Show the LUT strength the tile was rendered with (e.g. picked by auto strength). */
   showStrength?: boolean
+  /** Shows a star on the tile; undefined = no star. */
+  starred?: boolean
 }
 
 interface Props {
@@ -33,6 +36,7 @@ interface Props {
   onSelect: (id: string) => void
   /** Double click / double tap on a tile (the first click has already selected it). */
   onOpen?: (id: string) => void
+  onToggleStar?: (id: string) => void
   className?: string
   emptyText?: string
 }
@@ -58,7 +62,7 @@ function createLimiter(concurrency: number): Limiter {
 
 const GridContext = createContext<{ sourceId: string; ready: boolean; aspect: number; limit: Limiter } | null>(null)
 
-export function PresetGrid({ sourceId: baseId, source, crop, items, onSelect, onOpen, className, emptyText }: Props) {
+export function PresetGrid({ sourceId: baseId, source, crop, items, onSelect, onOpen, onToggleStar, className, emptyText }: Props) {
   const sourceId = baseId + cropKey(crop)
   const cropRef = useRef(crop)
   cropRef.current = crop
@@ -106,14 +110,22 @@ export function PresetGrid({ sourceId: baseId, source, crop, items, onSelect, on
     <GridContext.Provider value={ctx}>
       <div className={cn("grid gap-2 grid-cols-[repeat(auto-fill,minmax(150px,1fr))]", className)}>
         {items.map((item) => (
-          <Tile key={item.id} item={item} onSelect={handleClick} />
+          <Tile key={item.id} item={item} onSelect={handleClick} onToggleStar={onToggleStar} />
         ))}
       </div>
     </GridContext.Provider>
   )
 }
 
-function Tile({ item, onSelect }: { item: PresetGridItem; onSelect: (id: string) => void }) {
+function Tile({
+  item,
+  onSelect,
+  onToggleStar,
+}: {
+  item: PresetGridItem
+  onSelect: (id: string) => void
+  onToggleStar?: (id: string) => void
+}) {
   const grid = useContext(GridContext)!
   const ref = useRef<HTMLButtonElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -162,12 +174,12 @@ function Tile({ item, onSelect }: { item: PresetGridItem; onSelect: (id: string)
     }
   }, [visible, grid, key, rendered, item.label])
 
-  return (
+  const tile = (
     <button
       ref={ref}
       onClick={() => onSelect(item.id)}
       className={cn(
-        "group relative touch-manipulation rounded-md overflow-hidden bg-muted/40 text-left transition-all",
+        "group relative w-full touch-manipulation rounded-md overflow-hidden bg-muted/40 text-left transition-all",
         item.active ? "ring-2 ring-foreground" : "hover:ring-1 hover:ring-foreground/40",
       )}
       title={item.sublabel ? `${item.label} — ${item.sublabel}` : item.label}
@@ -201,5 +213,18 @@ function Tile({ item, onSelect }: { item: PresetGridItem; onSelect: (id: string)
         {item.sublabel && <span className="text-[10px] text-muted-foreground truncate">{item.sublabel}</span>}
       </div>
     </button>
+  )
+  // The star is a button of its own, so it sits beside the tile, not inside it.
+  return (
+    <div className="relative">
+      {tile}
+      {onToggleStar && item.starred !== undefined && (
+        <StarButton
+          on={item.starred}
+          onToggle={() => onToggleStar(item.id)}
+          className="absolute top-1 right-1 rounded-full bg-black/50 text-white/80 hover:text-white"
+        />
+      )}
+    </div>
   )
 }

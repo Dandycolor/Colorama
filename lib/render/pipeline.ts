@@ -3,13 +3,14 @@
 //
 // Order (unchanged from the original renderer):
 //   clarity/sharpness (detail.ts) -> LUT -> curves -> exposure/brightness/contrast -> tone ranges -> WB
-//   -> HSL -> saturation -> vibrance -> split toning -> fade -> grain -> vignette
+//   -> user curves -> HSL -> user colour mixer -> saturation -> vibrance -> split toning -> fade -> grain -> vignette
 //
 // Everything that depends only on settings is precomputed once per frame,
 // and the per-pixel loop allocates nothing.
 
 import type { CurvePoint, HSLSettings, PhotoSettings } from "../types"
 import { applyDetail } from "./detail"
+import { channelTables, mixerTable, mixPixel, sampleTable } from "../user-color"
 
 /** Settings without the LUT payload — cheap to post to a worker. */
 export type RenderSettings = Omit<PhotoSettings, "lutData">
@@ -96,6 +97,7 @@ function channelIndex(hue: number): number {
 // Scratch buffers so the hot loop never allocates tuples.
 const hsl = new Float64Array(3)
 const rgb = new Float64Array(3)
+const px = new Float64Array(3)
 
 function rgbToHsl(r: number, g: number, b: number) {
   r /= 255
@@ -165,6 +167,8 @@ interface Prepared {
   fade: number
   grain: number
   vignette: number
+  userCurves: ReturnType<typeof channelTables>
+  mixer: Float32Array | null
 }
 
 function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
@@ -234,6 +238,8 @@ function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
     fade: (s.fade || 0) / 100,
     grain: s.grain > 0 ? s.grain / 100 : 0,
     vignette: s.vignette > 0 ? s.vignette / 100 : 0,
+    userCurves: channelTables(s.userCurves),
+    mixer: mixerTable(s.userHsl),
   }
   p.identity =
     !p.lut &&
@@ -253,7 +259,9 @@ function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
     !split &&
     p.fade <= 0 &&
     !p.grain &&
-    !p.vignette
+    !p.vignette &&
+    !p.userCurves &&
+    !p.mixer
   return p
 }
 
@@ -293,7 +301,11 @@ export function renderPixels(
     fade,
     grain,
     vignette,
+    mixer,
   } = p
+  const userR = p.userCurves ? p.userCurves[0] : null
+  const userG = p.userCurves ? p.userCurves[1] : null
+  const userB = p.userCurves ? p.userCurves[2] : null
   const lutData = p.lut ? p.lut.data : null
   const lutSize = p.lut ? p.lut.size : 0
   const lutWidth = p.lut ? p.lut.width : 0
@@ -448,6 +460,12 @@ export function renderPixels(
         if (doTint) g += tint * strength
       }
 
+      if (userR) {
+        r = sampleTable(userR, r)
+        g = sampleTable(userG!, g)
+        b = sampleTable(userB!, b)
+      }
+
       if (hslAdj) {
         rgbToHsl(r < 0 ? 0 : r > 255 ? 255 : r, g < 0 ? 0 : g > 255 ? 255 : g, b < 0 ? 0 : b > 255 ? 255 : b)
         let h = hsl[0]
@@ -469,6 +487,16 @@ export function renderPixels(
         r = rgb[0]
         g = rgb[1]
         b = rgb[2]
+      }
+
+      if (mixer) {
+        px[0] = r
+        px[1] = g
+        px[2] = b
+        mixPixel(px, mixer)
+        r = px[0]
+        g = px[1]
+        b = px[2]
       }
 
       if (doSat) {

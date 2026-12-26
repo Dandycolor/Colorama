@@ -1,16 +1,21 @@
 "use client"
 
 import type React from "react"
-import { useCallback, useRef } from "react"
+import { useCallback, useRef, useState } from "react"
 import type { Photo } from "@/lib/types"
-import { Plus, X } from 'lucide-react'
+import { Check, Plus, X } from 'lucide-react'
 import { cn } from "@/lib/utils"
+import type { MarkMode } from "./photo-gallery"
+import { LibraryThumb } from "./library-thumb"
 import { CopyEditsBar, type CopyEditsProps } from "./copy-edits-bar"
 
 interface MobileGalleryProps {
   photos: Photo[]
   selectedPhotoId: string | null
   onSelectPhoto: (id: string) => void
+  marked: string[]
+  onMarkPhoto: (id: string, mode: MarkMode) => void
+  onClearMarks: () => void
   onAddPhotos: (files: FileList | File[]) => void
   onRemovePhoto: (id: string) => void
   onClear: () => void
@@ -22,12 +27,22 @@ export function MobileGallery({
   photos,
   selectedPhotoId,
   onSelectPhoto,
+  marked,
+  onMarkPhoto,
+  onClearMarks,
   onAddPhotos,
   onRemovePhoto,
   onClear,
   saveFailed,
   copyEdits,
 }: MobileGalleryProps) {
+  // Tapping picks photos to paste to instead of opening them.
+  const [selecting, setSelecting] = useState(false)
+  const stopSelecting = () => {
+    setSelecting(false)
+    onClearMarks()
+  }
+  const canSelect = copyEdits.copiedFrom !== null && photos.length > 1
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleFileSelect = useCallback(
@@ -46,12 +61,31 @@ export function MobileGallery({
     <div className="border-t border-border bg-sidebar">
       <div className="flex items-center justify-between px-3 py-2">
         {photos.length > 0 ? (
-          <CopyEditsBar {...copyEdits} className="-ml-1.5" />
+          <CopyEditsBar
+            {...copyEdits}
+            onPaste={() => {
+              copyEdits.onPaste()
+              setSelecting(false)
+            }}
+            onPasteAll={() => {
+              copyEdits.onPasteAll()
+              setSelecting(false)
+            }}
+            className="-ml-1.5"
+          />
         ) : (
           <span className="text-xs text-muted-foreground uppercase tracking-wider">Library</span>
         )}
         <div className="flex items-center gap-2">
-        {photos.length > 0 && (
+        {canSelect && (
+          <button
+            onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+            className="px-1 py-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            {selecting ? "Cancel" : "Select"}
+          </button>
+        )}
+        {photos.length > 0 && !selecting && (
           <button onClick={onClear} className="px-1 py-1 text-xs text-muted-foreground hover:text-foreground">
             Clear all
           </button>
@@ -89,7 +123,7 @@ export function MobileGallery({
             photos.map((photo) => (
               <div key={photo.id} className="relative shrink-0">
               <button
-                onClick={() => onSelectPhoto(photo.id)}
+                onClick={() => (selecting && canSelect ? onMarkPhoto(photo.id, "toggle") : onSelectPhoto(photo.id))}
                 className={cn(
                   "w-16 h-16 rounded overflow-hidden shrink-0 transition-all",
                   selectedPhotoId === photo.id
@@ -97,18 +131,21 @@ export function MobileGallery({
                     : "opacity-60 hover:opacity-100"
                 )}
               >
-                {photo.thumbUrl ? (
-                  <img
-                    src={photo.thumbUrl}
-                    alt={photo.name}
-                    decoding="async"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-muted animate-pulse" />
-                )}
+                <LibraryThumb photo={photo} />
               </button>
-              {selectedPhotoId === photo.id && (
+              {selecting && canSelect && (
+                <span
+                  className={cn(
+                    "absolute top-0.5 left-0.5 w-5 h-5 rounded-full border flex items-center justify-center pointer-events-none",
+                    marked.includes(photo.id)
+                      ? "bg-foreground border-foreground text-background"
+                      : "bg-black/40 border-white/70 text-transparent",
+                  )}
+                >
+                  <Check className="w-3 h-3" />
+                </span>
+              )}
+              {selectedPhotoId === photo.id && !selecting && (
                 <button
                   onClick={() => {
                     if (window.confirm("Remove this photo and its edits?")) onRemovePhoto(photo.id)

@@ -4,14 +4,19 @@ import type React from "react"
 
 import { useCallback } from "react"
 import type { Photo } from "@/lib/types"
-import { Plus, X, ImageIcon } from "lucide-react"
+import { Check, Plus, X, ImageIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { LibraryThumb } from "./library-thumb"
 import { CopyEditsBar, type CopyEditsProps } from "./copy-edits-bar"
+
+export type MarkMode = "toggle" | "add" | "range"
 
 interface PhotoGalleryProps {
   photos: Photo[]
   selectedPhotoId: string | null
   onSelectPhoto: (id: string) => void
+  marked: string[]
+  onMarkPhoto: (id: string, mode: MarkMode) => void
   onAddPhotos: (files: FileList | File[]) => void
   onRemovePhoto: (id: string) => void
   onClear: () => void
@@ -24,6 +29,8 @@ export function PhotoGallery({
   photos,
   selectedPhotoId,
   onSelectPhoto,
+  marked,
+  onMarkPhoto,
   onAddPhotos,
   onRemovePhoto,
   onClear,
@@ -80,22 +87,35 @@ export function PhotoGallery({
             {photos.map((photo, index) => (
               <div
                 key={photo.id}
-                onClick={() => onSelectPhoto(photo.id)}
+                onClick={(e) => {
+                  if (e.ctrlKey || e.metaKey || e.shiftKey) onMarkPhoto(photo.id, e.shiftKey ? "range" : "add")
+                  else onSelectPhoto(photo.id)
+                }}
                 className={cn(
                   "group relative aspect-[4/3] rounded overflow-hidden cursor-pointer transition-all",
                   selectedPhotoId === photo.id ? "ring-2 ring-foreground/50" : "opacity-70 hover:opacity-100",
                 )}
               >
-                {photo.thumbUrl ? (
-                  <img
-                    src={photo.thumbUrl}
-                    alt={photo.name}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-muted animate-pulse" />
+                <LibraryThumb photo={photo} />
+                {(marked.length > 0 || copyEdits.copiedFrom !== null) && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onMarkPhoto(photo.id, "toggle")
+                    }}
+                    aria-label="Pick this photo for pasting"
+                    aria-pressed={marked.includes(photo.id)}
+                    title="Pick several photos to paste to"
+                    className={cn(
+                      "absolute top-1 left-1 w-5 h-5 rounded-full border flex items-center justify-center transition-opacity",
+                      marked.includes(photo.id)
+                        ? "bg-foreground border-foreground text-background"
+                        : "bg-black/40 border-white/70 text-transparent opacity-0 group-hover:opacity-100",
+                      marked.length > 0 && "opacity-100",
+                    )}
+                  >
+                    <Check className="w-3 h-3" />
+                  </button>
                 )}
                 <button
                   onClick={(e) => {

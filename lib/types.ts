@@ -78,6 +78,10 @@ export interface PhotoSettings {
   /** Crop, straighten, turns and mirroring; null = the whole photo. Applied before everything else. */
   crop?: Crop | null
 
+  /** Curves and colour mixer set by hand, on top of the preset's own (see user-color.ts). */
+  userCurves?: ToneCurves | null
+  userHsl?: HSLSettings | null
+
   // LUT
   lutData: ImageData | null
   lutName: string | null
@@ -152,6 +156,8 @@ export const defaultSplitToning: SplitToning = {
 export const defaultSettings: PhotoSettings = {
   presetId: null,
   crop: null,
+  userCurves: null,
+  userHsl: null,
   lutData: null,
   lutName: null,
   lutIntensity: 100,

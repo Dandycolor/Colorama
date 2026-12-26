@@ -135,7 +135,7 @@ export function autoStrength(
   // Grain, vignette and detail are intentional and not the LUT's doing: leave them out of the measurement.
   const measure = (strength: number) => {
     scratch.set(pixels)
-    renderPixels(scratch, width, height, { ...settings, lutIntensity: strength, grain: 0, vignette: 0, clarity: 0, sharpen: 0 }, lut)
+    renderPixels(scratch, width, height, { ...settings, lutIntensity: strength, grain: 0, vignette: 0, clarity: 0, sharpen: 0, userCurves: null, userHsl: null }, lut)
     return photoStats(scratch, step)
   }
 

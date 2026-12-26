@@ -9,6 +9,8 @@ export interface CopyEditsProps {
   copiedFrom: string | null
   hasSelection: boolean
   photoCount: number
+  /** Photos picked for pasting, besides plain selection; 0 = just the current one. */
+  markedCount: number
   onCopy: () => void
   onPaste: () => void
   onPasteAll: () => void
@@ -19,6 +21,7 @@ export function CopyEditsBar({
   copiedFrom,
   hasSelection,
   photoCount,
+  markedCount,
   onCopy,
   onPaste,
   onPasteAll,
@@ -55,10 +58,10 @@ export function CopyEditsBar({
             className={button}
             disabled={!hasSelection}
             onClick={onPaste}
-            title={`Paste the edits of ${copiedFrom} (Ctrl+V)`}
+            title={`Paste the edits of ${copiedFrom} (Ctrl+V). Ctrl+click or Shift+click photos to pick several.`}
           >
             <ClipboardPaste className="w-3 h-3" />
-            Paste
+            {markedCount ? `Paste (${markedCount})` : "Paste"}
           </button>
           <button
             className={button}

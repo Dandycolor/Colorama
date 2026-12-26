@@ -33,6 +33,8 @@ export function presetSettings(preset: Preset, lut: ImageData | null): Partial<P
     fade: a.fade ?? 0,
     grain: a.grain ?? 0,
     vignette: a.vignette ?? 0,
+    userCurves: null,
+    userHsl: null,
     curves: {
       rgb: preset.curves?.rgb ?? [...defaultCurve],
       red: preset.curves?.red ?? [...defaultCurve],

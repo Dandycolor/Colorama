@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { X } from "lucide-react"
 import { PresetGrid, type PresetGridItem } from "./preset-grid"
 import { presetSettingsFor } from "@/hooks/use-photo-editor"
@@ -12,6 +12,8 @@ const ORIGINAL = "__original"
 interface Props {
   photo: Photo | null
   presets: Preset[]
+  favourites: ReadonlySet<string>
+  onToggleFavourite: (id: string) => void
   onApply: (preset: Preset) => void
   onOriginal: () => void
   onClose: () => void
@@ -21,7 +23,14 @@ interface Props {
 }
 
 /** The current photo rendered with every preset; a click applies a tile, a double click also returns to the photo. */
-export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose, compact, autoStrength }: Props) {
+export function EditorPresetGrid({ photo, presets, favourites, onToggleFavourite, onApply, onOriginal, onClose, compact, autoStrength }: Props) {
+  // Favourites come first, as they were when the grid opened: starring a tile
+  // must not make it jump away from under the cursor.
+  const [first] = useState(favourites)
+  const ordered = useMemo(
+    () => [...presets.filter((p) => first.has(p.id)), ...presets.filter((p) => !first.has(p.id))],
+    [presets, first],
+  )
   const activeId = photo?.settings.presetId ?? null
 
   const items = useMemo<PresetGridItem[]>(
@@ -33,7 +42,7 @@ export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose,
         getSettings: async () => defaultSettings,
         active: !activeId,
       },
-      ...presets.map((p) => ({
+      ...ordered.map((p) => ({
         id: p.id,
         label: p.own ? (p.title ?? p.name) : p.name,
         sublabel: p.description,
@@ -44,9 +53,10 @@ export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose,
         },
         active: p.id === activeId,
         showStrength: true,
+        starred: favourites.has(p.id),
       })),
     ],
-    [presets, activeId, autoStrength, photo],
+    [ordered, favourites, activeId, autoStrength, photo],
   )
 
   const select = (id: string) => {
@@ -77,6 +87,7 @@ export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose,
           items={items}
           onSelect={select}
           onOpen={onClose}
+          onToggleStar={onToggleFavourite}
           className={compact ? "grid-cols-[repeat(auto-fill,minmax(100px,1fr))]" : undefined}
           emptyText="Select a photo to compare presets"
         />

@@ -503,11 +503,6 @@ export function usePhotoEditor() {
     },
     [copiedEdits, updatePhotoSettings],
   )
-  const pasteEditsToSelected = useCallback(
-    () => void (selectedRef.current && pasteEdits([selectedRef.current])),
-    [pasteEdits],
-  )
-  const pasteEditsToAll = useCallback(() => void pasteEdits(photosRef.current.map((p) => p.id)), [pasteEdits])
 
   return {
     photos,
@@ -533,7 +528,6 @@ export function usePhotoEditor() {
     linkPreset,
     copiedFrom: copiedEdits?.name ?? null,
     copyEdits,
-    pasteEditsToSelected,
-    pasteEditsToAll,
+    pasteEdits,
   }
 }

@@ -5,7 +5,7 @@ import { Redo2, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { isTextField } from "@/lib/utils"
 import { usePhotoEditor } from "@/hooks/use-photo-editor"
-import { PhotoGallery } from "./photo-gallery"
+import { PhotoGallery, type MarkMode } from "./photo-gallery"
 import { PhotoPreview } from "./photo-preview"
 import { CropEditor } from "./crop-editor"
 import { EditorPresetGrid } from "./editor-preset-grid"
@@ -15,6 +15,7 @@ import { MobileSettings } from "./mobile-settings"
 import { exportImage } from "@/lib/render/renderer"
 import type { LoadedLUT, Photo, PhotoSettings } from "@/lib/types"
 import { usePresets } from "@/hooks/use-presets"
+import { useFavourites } from "@/hooks/use-favourites"
 import { useOwnPresets } from "@/hooks/use-own-presets"
 import { OWN_CATEGORY } from "@/lib/own-presets"
 import type { OwnPresetActions } from "./own-preset-controls"
@@ -67,14 +68,14 @@ export function PhotoEditor() {
     linkPreset,
     copiedFrom,
     copyEdits,
-    pasteEditsToSelected,
-    pasteEditsToAll,
+    pasteEdits,
   } = usePhotoEditor()
 
   const [loadedLuts, setLoadedLuts] = useState<LoadedLUT[]>([])
   const [loadedXMPPresets, setLoadedXMPPresets] = useState<LoadedXMPPreset[]>([])
   const { presets: sharedPresets, categories: sharedCategories } = usePresets()
   const own = useOwnPresets()
+  const { ids: favourites, toggle: toggleFavourite } = useFavourites()
   const presets = useMemo(() => [...own.presets, ...sharedPresets], [own.presets, sharedPresets])
   const categories = useMemo(() => {
     if (!own.presets.length) return sharedCategories
@@ -89,12 +90,54 @@ export function PhotoEditor() {
     },
     onRename: own.rename,
     onUpdate: async (id) => !!selectedPhoto && own.update(id, selectedPhoto.settings),
-    onDelete: own.remove,
+    onDelete: (id) => {
+      void own.remove(id)
+      toggleFavourite(id, false)
+    },
   }
 
   const isMobile = useMediaQuery("(max-width: 768px)")
   const [showPresetGrid, setShowPresetGrid] = useState(false)
   const togglePresetGrid = useCallback(() => setShowPresetGrid((v) => !v), [])
+
+  // Photos picked together (Ctrl / Shift + click, "Select" on phones) for pasting edits.
+  const [picked, setPicked] = useState<string[]>([])
+  const marked = useMemo(() => picked.filter((id) => photos.some((p) => p.id === id)), [picked, photos])
+  const selectPhoto = useCallback(
+    (id: string) => {
+      setPicked([])
+      setSelectedPhotoId(id)
+    },
+    [setSelectedPhotoId],
+  )
+  /**
+   * "toggle" adds or removes just this photo (check marks). "add" is Ctrl+click,
+   * which also takes in the current photo; "range" is Shift+click, everything
+   * from the current photo to this one.
+   */
+  const markPhoto = useCallback(
+    (id: string, mode: MarkMode) => {
+      const order = photos.map((p) => p.id)
+      const current = selectedPhotoId ? order.indexOf(selectedPhotoId) : -1
+      const base = mode === "toggle" || marked.length || current < 0 ? marked : [order[current]]
+      if (mode === "range" && current >= 0) {
+        const to = order.indexOf(id)
+        setPicked([...new Set([...base, ...order.slice(Math.min(current, to), Math.max(current, to) + 1)])])
+      } else {
+        setPicked(base.includes(id) ? base.filter((m) => m !== id) : [...base, id])
+      }
+    },
+    [photos, selectedPhotoId, marked],
+  )
+  const clearMarks = useCallback(() => setPicked([]), [])
+  const pasteHere = useCallback(() => {
+    void pasteEdits(marked.length ? marked : selectedPhotoId ? [selectedPhotoId] : [])
+    setPicked([])
+  }, [pasteEdits, marked, selectedPhotoId])
+  const pasteToAll = useCallback(() => {
+    void pasteEdits(photos.map((p) => p.id))
+    setPicked([])
+  }, [pasteEdits, photos])
 
   const [cropOpen, setCropOpen] = useState(false)
   const openCrop = useCallback(() => setCropOpen(true), [])
@@ -104,6 +147,7 @@ export function PhotoEditor() {
     // Crop mode has its own Cancel; undoing underneath it would be invisible.
     if (cropping) return
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isTextField(e.target)) setPicked([])
       if (!(e.ctrlKey || e.metaKey) || e.altKey || isTextField(e.target)) return
       // On non-Latin layouts `key` is a local letter, so fall back to the physical key.
       const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.replace("Key", "").toLowerCase()
@@ -111,21 +155,22 @@ export function PhotoEditor() {
       else if (key === "y" && !e.shiftKey) redo()
       // Selected text on the page keeps its normal copy.
       else if (key === "c" && !e.shiftKey && selectedPhotoId && !window.getSelection()?.toString()) copyEdits()
-      else if (key === "v" && copiedFrom !== null) (e.shiftKey ? pasteEditsToAll : pasteEditsToSelected)()
+      else if (key === "v" && copiedFrom !== null) (e.shiftKey ? pasteToAll : pasteHere)()
       else return
       e.preventDefault()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [undo, redo, cropping, selectedPhotoId, copiedFrom, copyEdits, pasteEditsToSelected, pasteEditsToAll])
+  }, [undo, redo, cropping, selectedPhotoId, copiedFrom, copyEdits, pasteHere, pasteToAll])
 
   const copyProps = {
     copiedFrom,
     hasSelection: !!selectedPhoto,
     photoCount: photos.length,
+    markedCount: marked.length,
     onCopy: copyEdits,
-    onPaste: pasteEditsToSelected,
-    onPasteAll: pasteEditsToAll,
+    onPaste: pasteHere,
+    onPasteAll: pasteToAll,
   }
 
   const cropEditor = cropping && (
@@ -177,6 +222,8 @@ export function PhotoEditor() {
     <EditorPresetGrid
       photo={selectedPhoto}
       presets={presets}
+      favourites={favourites}
+      onToggleFavourite={toggleFavourite}
       onApply={applyPresetToSelected}
       onOriginal={() => selectedPhoto && resetLook(selectedPhoto.id)}
       onClose={() => setShowPresetGrid(false)}
@@ -266,7 +313,10 @@ export function PhotoEditor() {
           <MobileGallery
             photos={photos}
             selectedPhotoId={selectedPhotoId}
-            onSelectPhoto={setSelectedPhotoId}
+            onSelectPhoto={selectPhoto}
+            marked={marked}
+            onMarkPhoto={markPhoto}
+            onClearMarks={clearMarks}
             onAddPhotos={addPhotos}
             onRemovePhoto={removePhoto}
             onClear={clearLibrary}
@@ -294,6 +344,8 @@ export function PhotoEditor() {
             presets={presets}
             categories={categories}
             ownPresets={ownActions}
+            favourites={favourites}
+            onToggleFavourite={toggleFavourite}
             showPresetGrid={showPresetGrid}
             onTogglePresetGrid={togglePresetGrid}
         onCrop={openCrop}
@@ -313,7 +365,9 @@ export function PhotoEditor() {
       <PhotoGallery
         photos={photos}
         selectedPhotoId={selectedPhotoId}
-        onSelectPhoto={setSelectedPhotoId}
+        onSelectPhoto={selectPhoto}
+        marked={marked}
+        onMarkPhoto={markPhoto}
         onAddPhotos={addPhotos}
         onRemovePhoto={removePhoto}
         onClear={clearLibrary}
@@ -347,6 +401,8 @@ export function PhotoEditor() {
         presets={presets}
         categories={categories}
         ownPresets={ownActions}
+        favourites={favourites}
+        onToggleFavourite={toggleFavourite}
         showPresetGrid={showPresetGrid}
         onTogglePresetGrid={togglePresetGrid}
         onCrop={openCrop}

@@ -9,6 +9,8 @@ import { parseXMPPreset } from "@/lib/xmp-parser"
 import { parseLUT } from "@/lib/lut-parser"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { ColorMixer, CurvesEditor } from "./color-tools"
+import { StarButton } from "./star-button"
 import { OwnPresetTools, SavePresetButton, type OwnPresetActions } from "./own-preset-controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 
@@ -34,11 +36,15 @@ interface MobileSettingsProps {
   presets: Preset[]
   categories?: { id: string; name: string }[]
   ownPresets: OwnPresetActions
+  favourites: ReadonlySet<string>
+  onToggleFavourite: (id: string) => void
   showPresetGrid?: boolean
   onTogglePresetGrid?: () => void
   onCrop?: () => void
   onAutoStrengthNow?: () => void
 }
+
+const FAVOURITES = "__favourites"
 
 type MobileTab = "presets" | "adjust" | "effects"
 
@@ -104,6 +110,8 @@ export function MobileSettings({
   presets,
   categories: categoriesProp = [{ id: 'all', name: 'All' }],
   ownPresets,
+  favourites,
+  onToggleFavourite,
   showPresetGrid = false,
   onTogglePresetGrid,
   onAutoStrengthNow,
@@ -119,14 +127,19 @@ export function MobileSettings({
   const photoPresetId = photo?.settings.presetId ?? null
   useEffect(() => setSelectedPresetId(photoPresetId), [photoPresetId])
 
+  const categories = useMemo(() => {
+    if (!presets.some((p) => favourites.has(p.id))) return categoriesProp
+    const [all, ...rest] = categoriesProp
+    return [all, { id: FAVOURITES, name: "★" }, ...rest]
+  }, [categoriesProp, presets, favourites])
+
   const filteredPresets = useMemo(() => {
     // "all" also covers a category that no longer exists (the last own preset was deleted).
-    if (!categoriesProp.some((c) => c.id === selectedPresetCategory && c.id !== "all")) return presets
+    if (!categories.some((c) => c.id === selectedPresetCategory && c.id !== "all")) return presets
+    if (selectedPresetCategory === FAVOURITES) return presets.filter((p) => favourites.has(p.id))
     return presets.filter((p) => p.category === selectedPresetCategory)
-  }, [presets, selectedPresetCategory, categoriesProp])
+  }, [presets, selectedPresetCategory, categories, favourites])
 
-  const categories = useMemo(() => categoriesProp, [categoriesProp])
-  const selectedOwn = presets.find((p) => p.own && p.id === selectedPresetId)
 
   const handleFileUpload = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -207,6 +220,7 @@ export function MobileSettings({
   )
 
   const settings = photo?.settings
+  const selectedPreset = presets.find((p) => p.id === selectedPresetId)
 
   return (
     <div className="h-full flex flex-col bg-sidebar border-t border-border">
@@ -315,7 +329,27 @@ export function MobileSettings({
 
             {photo && (
               <div className="px-3 mb-3 space-y-2">
-                {selectedOwn && <OwnPresetTools key={selectedOwn.id} preset={selectedOwn} actions={ownPresets} />}
+                {selectedPreset && (
+                  <div className="flex items-center gap-2">
+                    <StarButton
+                      on={favourites.has(selectedPreset.id)}
+                      onToggle={() => onToggleFavourite(selectedPreset.id)}
+                      className="-ml-1.5 p-2 text-muted-foreground"
+                    />
+                    {selectedPreset.own ? (
+                      <OwnPresetTools
+                        key={selectedPreset.id}
+                        preset={selectedPreset}
+                        actions={ownPresets}
+                        className="flex-1 min-w-0"
+                      />
+                    ) : (
+                      <span className="text-xs text-muted-foreground truncate">
+                        {selectedPreset.title || selectedPreset.name}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <SavePresetButton onSave={ownPresets.onSave} />
               </div>
             )}
@@ -404,7 +438,7 @@ export function MobileSettings({
           </div>
         )}
 
-        {activeTab === "adjust" && settings && (
+        {activeTab === "adjust" && photo && settings && (
           <div className="py-2">
             {settings.lutData && (
               <>
@@ -466,10 +500,47 @@ export function MobileSettings({
                 />
                 <MobileSliderRow label="Tint" value={settings.tint} onChange={(v) => updateSetting("tint", v)} />
                 <MobileSliderRow
+                  label="Vibrance"
+                  value={settings.vibrance}
+                  onChange={(v) => updateSetting("vibrance", v)}
+                />
+                <MobileSliderRow
                   label="Saturation"
                   value={settings.saturation}
                   onChange={(v) => updateSetting("saturation", v)}
                 />
+              </CollapsibleContent>
+            </Collapsible>
+
+            <Collapsible>
+              <CollapsibleTrigger className="flex items-center justify-between w-full py-2 px-4 border-t border-border">
+                <span className="text-sm font-medium">Curves</span>
+                <ChevronDown className="w-4 h-4 text-muted-foreground" />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="px-4 pb-3">
+                  <CurvesEditor
+                    key={photo.id}
+                    value={settings.userCurves}
+                    onChange={(userCurves) => onUpdateSettings(photo.id, { userCurves })}
+                  />
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+
+            <Collapsible>
+              <CollapsibleTrigger className="flex items-center justify-between w-full py-2 px-4 border-t border-border">
+                <span className="text-sm font-medium">Color mixer</span>
+                <ChevronDown className="w-4 h-4 text-muted-foreground" />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="px-3">
+                  <ColorMixer
+                    value={settings.userHsl}
+                    onChange={(userHsl) => onUpdateSettings(photo.id, { userHsl })}
+                    Row={MobileSliderRow}
+                  />
+                </div>
               </CollapsibleContent>
             </Collapsible>
 
