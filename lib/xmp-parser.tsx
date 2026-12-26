@@ -1,4 +1,5 @@
 import type { PhotoSettings, ToneCurves, HSLSettings, SplitToning, CurvePoint } from "./types"
+import { normalizeCurves } from "./user-color"
 import { defaultCurve, defaultHSL, defaultSplitToning, defaultSettings } from "./types"
 
 // XMP файлы Adobe Lightroom/Camera Raw содержат настройки обработки в XML формате
@@ -29,72 +30,28 @@ function parseNumber(value: string | null, defaultValue = 0): number {
   return isNaN(num) ? defaultValue : num
 }
 
-// Parse Lightroom's parametric curve format
-function parseToneCurve(xml: string): CurvePoint[] | null {
-  const toneCurvePV2012 = getXMPValue(xml, "ToneCurvePV2012")
-  if (!toneCurvePV2012) return null
-
-  // Format: "0, 0", "64, 60", "128, 130", "192, 195", "255, 255"
+/**
+ * A tone curve. Lightroom writes it as a list, <crs:Tag><rdf:Seq><rdf:li>x, y</rdf:li>…;
+ * a flat "x, y, x, y" string is accepted too.
+ */
+function parseCurve(xml: string, tag: string): CurvePoint[] {
+  const list = xml.match(new RegExp(`<crs:${tag}>([\\s\\S]*?)</crs:${tag}>`, "i"))?.[1]
+  const source = list ? [...list.matchAll(/<rdf:li>([^<]*)<\/rdf:li>/gi)].map((m) => m[1]).join(",") : ""
+  const numbers = (source || getXMPValue(xml, tag) || "").split(",").map((v) => Number.parseFloat(v))
   const points: CurvePoint[] = []
-  const pairs = toneCurvePV2012.split(",").map((s) => s.trim())
-
-  for (let i = 0; i < pairs.length - 1; i += 2) {
-    const x = Number.parseInt(pairs[i])
-    const y = Number.parseInt(pairs[i + 1])
-    if (!isNaN(x) && !isNaN(y)) {
-      points.push({ x, y })
-    }
+  for (let i = 0; i + 1 < numbers.length; i += 2) {
+    if (Number.isFinite(numbers[i]) && Number.isFinite(numbers[i + 1])) points.push({ x: numbers[i], y: numbers[i + 1] })
   }
-
-  return points.length >= 2 ? points : null
+  return points.length >= 2 ? points : [...defaultCurve]
 }
 
 function parseRGBCurves(xml: string): ToneCurves {
-  const curves: ToneCurves = {
-    rgb: [...defaultCurve],
-    red: [...defaultCurve],
-    green: [...defaultCurve],
-    blue: [...defaultCurve],
+  return {
+    rgb: parseCurve(xml, "ToneCurvePV2012"),
+    red: parseCurve(xml, "ToneCurvePV2012Red"),
+    green: parseCurve(xml, "ToneCurvePV2012Green"),
+    blue: parseCurve(xml, "ToneCurvePV2012Blue"),
   }
-
-  // Try to parse individual channel curves
-  const rgbCurve = parseToneCurve(xml)
-  if (rgbCurve) curves.rgb = rgbCurve
-
-  // Lightroom uses ToneCurvePV2012Red, ToneCurvePV2012Green, ToneCurvePV2012Blue
-  const redCurveStr = getXMPValue(xml, "ToneCurvePV2012Red")
-  const greenCurveStr = getXMPValue(xml, "ToneCurvePV2012Green")
-  const blueCurveStr = getXMPValue(xml, "ToneCurvePV2012Blue")
-
-  if (redCurveStr) {
-    const points = parsePointsString(redCurveStr)
-    if (points) curves.red = points
-  }
-  if (greenCurveStr) {
-    const points = parsePointsString(greenCurveStr)
-    if (points) curves.green = points
-  }
-  if (blueCurveStr) {
-    const points = parsePointsString(blueCurveStr)
-    if (points) curves.blue = points
-  }
-
-  return curves
-}
-
-function parsePointsString(str: string): CurvePoint[] | null {
-  const points: CurvePoint[] = []
-  const pairs = str.split(",").map((s) => s.trim())
-
-  for (let i = 0; i < pairs.length - 1; i += 2) {
-    const x = Number.parseInt(pairs[i])
-    const y = Number.parseInt(pairs[i + 1])
-    if (!isNaN(x) && !isNaN(y)) {
-      points.push({ x, y })
-    }
-  }
-
-  return points.length >= 2 ? points : null
 }
 
 function parseHSL(xml: string): Partial<HSLSettings> {
@@ -214,15 +171,7 @@ export async function parseXMPPreset(file: File): Promise<XMPSettings> {
 
   // Tone Curves
   const curves = parseRGBCurves(text)
-  const hasNonDefaultCurves =
-    JSON.stringify(curves.rgb) !== JSON.stringify(defaultCurve) ||
-    JSON.stringify(curves.red) !== JSON.stringify(defaultCurve) ||
-    JSON.stringify(curves.green) !== JSON.stringify(defaultCurve) ||
-    JSON.stringify(curves.blue) !== JSON.stringify(defaultCurve)
-
-  if (hasNonDefaultCurves) {
-    settings.curves = curves
-  }
+  if (normalizeCurves(curves)) settings.curves = curves
 
   // HSL
   const hsl = parseHSL(text)

@@ -1,14 +1,14 @@
 // Single-pass pixel pipeline shared by the preview worker, export and the
 // main-thread fallback. Pure: no DOM access, so it runs inside a Web Worker.
 //
-// Order (unchanged from the original renderer):
-//   clarity/sharpness (detail.ts) -> halation (film.ts) -> bloom/streaks (light.ts) -> LUT -> curves -> exposure/brightness/contrast -> tone ranges -> WB
-//   -> user curves -> HSL -> user colour mixer -> saturation -> vibrance -> split toning -> fade -> grain -> film grain -> vignette
+// Order:
+//   clarity/sharpness (detail.ts) -> halation (film.ts) -> bloom/streaks (light.ts) -> LUT -> exposure/brightness/contrast -> tone ranges -> WB
+//   -> preset curves -> user curves -> preset HSL -> user colour mixer -> saturation -> vibrance -> split toning -> fade -> grain -> film grain -> vignette
 //
 // Everything that depends only on settings is precomputed once per frame,
 // and the per-pixel loop allocates nothing.
 
-import { DEFAULT_GRAIN_SIZE, defaultLight, type CurvePoint, type HSLSettings, type PhotoSettings } from "../types"
+import { DEFAULT_GRAIN_SIZE, defaultLight, type PhotoSettings } from "../types"
 import { applyDetail } from "./detail"
 import { applyHalation, FilmGrain } from "./film"
 import { applyLight } from "./light"
@@ -32,7 +32,6 @@ const GRAIN_AMOUNT = 60
  * gets ~3x finer, and visually weaker, at full resolution.
  */
 const GRAIN_REF = 2048
-const CURVE_BLEND = 0.35
 
 /** Deterministic noise in [-0.5, 0.5) for a lattice point. */
 function grainHash(x: number, y: number): number {
@@ -41,59 +40,6 @@ function grainHash(x: number, y: number): number {
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
   h ^= h >>> 16
   return (h >>> 0) / 4294967296 - 0.5
-}
-
-const DEFAULT_CURVE: readonly CurvePoint[] = [
-  { x: 0, y: 0 },
-  { x: 64, y: 64 },
-  { x: 128, y: 128 },
-  { x: 192, y: 192 },
-  { x: 255, y: 255 },
-]
-
-const HSL_CHANNELS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"] as const
-const HSL_CENTERS = [0, 30, 60, 120, 180, 210, 270, 315]
-
-function isDefaultCurve(points: CurvePoint[] | undefined): boolean {
-  if (!points || points.length !== 5) return true
-  return points.every(
-    (p, i) => Math.abs(p.x - DEFAULT_CURVE[i].x) < 2 && Math.abs(p.y - DEFAULT_CURVE[i].y) < 2,
-  )
-}
-
-function createCurveLUT(points: CurvePoint[]): Uint8Array {
-  const lut = new Uint8Array(256)
-  const sorted = [...points].sort((a, b) => a.x - b.x)
-  for (let i = 0; i < 256; i++) {
-    let p0 = sorted[0]
-    let p1 = sorted[sorted.length - 1]
-    for (let j = 0; j < sorted.length - 1; j++) {
-      if (i >= sorted[j].x && i <= sorted[j + 1].x) {
-        p0 = sorted[j]
-        p1 = sorted[j + 1]
-        break
-      }
-    }
-    if (p1.x === p0.x) {
-      lut[i] = Math.max(0, Math.min(255, p0.y))
-    } else {
-      const t = (i - p0.x) / (p1.x - p0.x)
-      lut[i] = Math.max(0, Math.min(255, Math.round(p0.y + t * (p1.y - p0.y))))
-    }
-  }
-  return lut
-}
-
-/** Hue (0..360) -> HSL channel index, same buckets as before. */
-function channelIndex(hue: number): number {
-  if (hue < 15 || hue >= 345) return 0
-  if (hue < 45) return 1
-  if (hue < 75) return 2
-  if (hue < 165) return 3
-  if (hue < 195) return 4
-  if (hue < 255) return 5
-  if (hue < 285) return 6
-  return 7
 }
 
 // Scratch buffers so the hot loop never allocates tuples.
@@ -150,9 +96,7 @@ interface Prepared {
   identity: boolean
   lut: LutTable | null
   lutFactor: number
-  curveR: Float32Array | null
-  curveG: Float32Array | null
-  curveB: Float32Array | null
+  curves: ReturnType<typeof channelTables>
   exposure: number
   brightness: number
   contrast: number
@@ -162,7 +106,7 @@ interface Prepared {
   blacks: number
   temperature: number
   tint: number
-  hslAdj: Float64Array | null // 8 channels x (hue, sat, lum)
+  hsl: Float32Array | null
   saturation: number
   vibrance: number
   split: RenderSettings["splitToning"] | null
@@ -175,46 +119,6 @@ interface Prepared {
 }
 
 function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
-  const curves = s.curves
-  let curveR: Float32Array | null = null
-  let curveG: Float32Array | null = null
-  let curveB: Float32Array | null = null
-  if (curves) {
-    const rgbL = isDefaultCurve(curves.rgb) ? null : createCurveLUT(curves.rgb)
-    const rL = isDefaultCurve(curves.red) ? null : createCurveLUT(curves.red)
-    const gL = isDefaultCurve(curves.green) ? null : createCurveLUT(curves.green)
-    const bL = isDefaultCurve(curves.blue) ? null : createCurveLUT(curves.blue)
-    if (rgbL || rL || gL || bL) {
-      const build = (ch: Uint8Array | null) => {
-        const t = new Float32Array(256)
-        for (let v = 0; v < 256; v++) {
-          let c = rgbL ? rgbL[v] : v
-          if (ch) c = ch[c]
-          t[v] = v + (c - v) * CURVE_BLEND
-        }
-        return t
-      }
-      curveR = build(rL)
-      curveG = build(gL)
-      curveB = build(bL)
-    }
-  }
-
-  let hslAdj: Float64Array | null = null
-  if (s.hsl) {
-    const adj = new Float64Array(24)
-    let any = false
-    HSL_CHANNELS.forEach((key, i) => {
-      const a = s.hsl[key as keyof HSLSettings]
-      if (!a) return
-      adj[i * 3] = a.hue
-      adj[i * 3 + 1] = a.saturation
-      adj[i * 3 + 2] = a.luminance
-      if (a.hue || a.saturation || a.luminance) any = true
-    })
-    if (any) hslAdj = adj
-  }
-
   const st = s.splitToning
   const split = st && (st.highlightSaturation > 0 || st.shadowSaturation > 0) ? st : null
 
@@ -222,9 +126,7 @@ function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
     identity: false,
     lut: lut && s.lutIntensity > 0 ? lut : null,
     lutFactor: s.lutIntensity / 100,
-    curveR,
-    curveG,
-    curveB,
+    curves: channelTables(s.curves),
     exposure: s.exposure ? Math.pow(2, s.exposure / 200) : 1,
     brightness: (s.brightness / 100) * 15,
     contrast: (s.contrast + 100) / 100,
@@ -234,7 +136,7 @@ function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
     blacks: (s.blacks || 0) / 100,
     temperature: s.temperature * 0.1,
     tint: s.tint * 0.08,
-    hslAdj,
+    hsl: mixerTable(s.hsl),
     saturation: (s.saturation + 100) / 100,
     vibrance: s.vibrance / 100,
     split,
@@ -247,7 +149,7 @@ function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
   }
   p.identity =
     !p.lut &&
-    !curveR &&
+    !p.curves &&
     !s.exposure &&
     !s.brightness &&
     !s.contrast &&
@@ -257,7 +159,7 @@ function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
     !p.blacks &&
     !s.temperature &&
     !s.tint &&
-    !hslAdj &&
+    !p.hsl &&
     !s.saturation &&
     !s.vibrance &&
     !split &&
@@ -298,9 +200,7 @@ export function renderPixels(
 
   const {
     lutFactor,
-    curveR,
-    curveG,
-    curveB,
+    curves,
     exposure,
     brightness,
     contrast,
@@ -310,7 +210,7 @@ export function renderPixels(
     blacks,
     temperature,
     tint,
-    hslAdj,
+    hsl: presetMixer,
     saturation,
     vibrance,
     split,
@@ -414,16 +314,9 @@ export function renderPixels(
         const lb =
           lutData[p000 + 2] * w000 + lutData[p100 + 2] * w100 + lutData[p010 + 2] * w010 + lutData[p110 + 2] * w110 +
           lutData[p001 + 2] * w001 + lutData[p101 + 2] * w101 + lutData[p011 + 2] * w011 + lutData[p111 + 2] * w111
-        // Rounded to 8-bit: the curve tables below are indexed by integer value.
-        r = Math.round(r + (lr - r) * lutFactor)
-        g = Math.round(g + (lg - g) * lutFactor)
-        b = Math.round(b + (lb - b) * lutFactor)
-      }
-
-      if (curveR) {
-        r = curveR[r]
-        g = curveG![g]
-        b = curveB![b]
+        r += (lr - r) * lutFactor
+        g += (lg - g) * lutFactor
+        b += (lb - b) * lutFactor
       }
 
       if (doExposure) {
@@ -478,40 +371,24 @@ export function renderPixels(
         if (doTint) g += tint * strength
       }
 
+      if (curves) {
+        r = sampleTable(curves[0], r)
+        g = sampleTable(curves[1], g)
+        b = sampleTable(curves[2], b)
+      }
+
       if (userR) {
         r = sampleTable(userR, r)
         g = sampleTable(userG!, g)
         b = sampleTable(userB!, b)
       }
 
-      if (hslAdj) {
-        rgbToHsl(r < 0 ? 0 : r > 255 ? 255 : r, g < 0 ? 0 : g > 255 ? 255 : g, b < 0 ? 0 : b > 255 ? 255 : b)
-        let h = hsl[0]
-        let s = hsl[1]
-        let l = hsl[2]
-        const ch = channelIndex(h)
-        const ah = hslAdj[ch * 3]
-        const as = hslAdj[ch * 3 + 1]
-        const al = hslAdj[ch * 3 + 2]
-        if (ah || as || al) {
-          let dist = Math.abs(h - HSL_CENTERS[ch])
-          if (dist > 180) dist = 360 - dist
-          const influence = Math.max(0, 1 - dist / 45) * 0.3
-          h += ah * influence
-          s = Math.max(0, Math.min(100, s + as * influence))
-          l = Math.max(0, Math.min(100, l + al * influence))
-        }
-        hslToRgb(h, s, l)
-        r = rgb[0]
-        g = rgb[1]
-        b = rgb[2]
-      }
-
-      if (mixer) {
+      if (presetMixer || mixer) {
         px[0] = r
         px[1] = g
         px[2] = b
-        mixPixel(px, mixer)
+        if (presetMixer) mixPixel(px, presetMixer)
+        if (mixer) mixPixel(px, mixer)
         r = px[0]
         g = px[1]
         b = px[2]

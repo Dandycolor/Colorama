@@ -1,6 +1,5 @@
-// Tone curves and the per-colour mixer the user edits by hand. They are a
-// layer on top of the preset: a preset's own `curves` / `hsl` keep their older,
-// softened maths, so the look of existing presets never changes.
+// Tone curves and the per-colour mixer. A preset's own `curves` / `hsl` and the
+// ones the user edits by hand use the same maths, as two separate layers.
 // Pure maths, shared by the renderer and the editors.
 
 import type { CurvePoint, HSLSettings, ToneCurves } from "./types"
@@ -166,9 +165,10 @@ export function mixPixel(px: Float64Array, table: Float32Array): void {
   const i = pos | 0
   const f = pos - i
   const k = i * 3
-  // Near-grey pixels have an unreliable hue: fade the effect in with colour.
+  // Near-grey and very dark pixels have an unreliable hue (noise, JPEG blocks):
+  // fade the effect in with colour, or neighbouring pixels jump apart.
   const sat = c / max
-  const w = sat >= 0.2 ? 1 : sat * 5
+  const w = (sat >= 0.2 ? 1 : sat * 5) * (c >= 24 ? 1 : c / 24)
   const dh = (table[k] + (table[k + 3] - table[k]) * f) * w
   const ds = (table[k + 1] + (table[k + 4] - table[k + 1]) * f) * w
   const dl = (table[k + 2] + (table[k + 5] - table[k + 2]) * f) * w
