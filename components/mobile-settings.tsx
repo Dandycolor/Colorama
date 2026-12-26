@@ -442,6 +442,26 @@ export function MobileSettings({
                 />
               </CollapsibleContent>
             </Collapsible>
+
+            <Collapsible>
+              <CollapsibleTrigger className="flex items-center justify-between w-full py-2 px-4 border-t border-border">
+                <span className="text-sm font-medium">Detail</span>
+                <ChevronDown className="w-4 h-4 text-muted-foreground" />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <MobileSliderRow
+                  label="Clarity"
+                  value={settings.clarity}
+                  onChange={(v) => updateSetting("clarity", v)}
+                />
+                <MobileSliderRow
+                  label="Sharpness"
+                  value={settings.sharpen}
+                  onChange={(v) => updateSetting("sharpen", v)}
+                  min={0}
+                />
+              </CollapsibleContent>
+            </Collapsible>
           </div>
         )}
 
