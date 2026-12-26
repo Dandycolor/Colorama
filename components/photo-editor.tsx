@@ -148,6 +148,16 @@ export function PhotoEditor() {
     if (cropping) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !isTextField(e.target)) setPicked([])
+      // Left / right step through the library, unless a slider or menu has the focus.
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) {
+        if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("input, textarea, select, [role]"))) return
+        const at = photos.findIndex((p) => p.id === selectedPhotoId)
+        const next = at < 0 ? undefined : photos[at + (e.key === "ArrowLeft" ? -1 : 1)]
+        if (!next) return
+        selectPhoto(next.id)
+        e.preventDefault()
+        return
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey || isTextField(e.target)) return
       // On non-Latin layouts `key` is a local letter, so fall back to the physical key.
       const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.replace("Key", "").toLowerCase()
@@ -161,7 +171,7 @@ export function PhotoEditor() {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [undo, redo, cropping, selectedPhotoId, copiedFrom, copyEdits, pasteHere, pasteToAll])
+  }, [undo, redo, cropping, photos, selectPhoto, selectedPhotoId, copiedFrom, copyEdits, pasteHere, pasteToAll])
 
   const copyProps = {
     copiedFrom,
@@ -362,26 +372,28 @@ export function PhotoEditor() {
     <>
     {cropEditor}
     <div className="h-screen flex overflow-hidden" inert={cropping}>
-      <PhotoGallery
-        photos={photos}
-        selectedPhotoId={selectedPhotoId}
-        onSelectPhoto={selectPhoto}
-        marked={marked}
-        onMarkPhoto={markPhoto}
-        onAddPhotos={addPhotos}
-        onRemovePhoto={removePhoto}
-        onClear={clearLibrary}
-        saveFailed={saveFailed}
-        copyEdits={copyProps}
-      />
+      <div className="flex-1 min-w-0 flex flex-col">
+        {showPresetGrid ? (
+          presetGrid()
+        ) : cropping ? (
+          <div className="flex-1" />
+        ) : (
+          <PhotoPreview photo={selectedPhoto} actions={historyButtons} />
+        )}
 
-      {showPresetGrid ? (
-        presetGrid()
-      ) : cropping ? (
-        <div className="flex-1" />
-      ) : (
-        <PhotoPreview photo={selectedPhoto} actions={historyButtons} />
-      )}
+        <PhotoGallery
+          photos={photos}
+          selectedPhotoId={selectedPhotoId}
+          onSelectPhoto={selectPhoto}
+          marked={marked}
+          onMarkPhoto={markPhoto}
+          onAddPhotos={addPhotos}
+          onRemovePhoto={removePhoto}
+          onClear={clearLibrary}
+          saveFailed={saveFailed}
+          copyEdits={copyProps}
+        />
+      </div>
 
       <SettingsPanel
         photo={selectedPhoto}
