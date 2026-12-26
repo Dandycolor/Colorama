@@ -1,0 +1,184 @@
+"use client"
+
+import { useCallback, useEffect, useRef, useState } from "react"
+
+/** 1 = the photo fitted to the screen, shown as 100%. */
+const MIN_ZOOM = 1
+const MAX_ZOOM = 8
+const DOUBLE_TAP_ZOOM = 2.5
+const DOUBLE_TAP_MS = 320
+/** Movement (px) below which a press still counts as a tap. */
+const TAP_SLOP = 8
+
+interface View {
+  zoom: number
+  x: number
+  y: number
+}
+
+const FIT: View = { zoom: 1, x: 0, y: 0 }
+
+/**
+ * Zoom and pan for a photo centred in a container: wheel / trackpad pinch,
+ * two-finger pinch, one-pointer drag, and double click / double tap to toggle
+ * between 100% and a close-up. Zoom keeps the point under the cursor in place.
+ */
+export function useZoomPan(resetKey: string | null) {
+  // Callback ref as state: the container only exists once a photo is open,
+  // so the listeners must attach whenever it appears.
+  const [container, containerRef] = useState<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLCanvasElement>(null)
+  const [view, setView] = useState<View>(FIT)
+  const viewRef = useRef(view)
+  const [gesturing, setGesturing] = useState(false)
+
+  const apply = useCallback(
+    (next: View) => {
+      const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next.zoom))
+      const el = contentRef.current
+      // Keep the photo from being dragged out of sight.
+      const maxX = el && container ? Math.max(0, (el.offsetWidth * zoom - container.clientWidth) / 2) : 0
+      const maxY = el && container ? Math.max(0, (el.offsetHeight * zoom - container.clientHeight) / 2) : 0
+      const clamped = {
+        zoom,
+        x: Math.max(-maxX, Math.min(maxX, next.x)),
+        y: Math.max(-maxY, Math.min(maxY, next.y)),
+      }
+      viewRef.current = clamped
+      setView(clamped)
+    },
+    [container],
+  )
+
+  /** Zooms so that the point (px, py), measured from the container's centre, stays put. */
+  const zoomAt = useCallback(
+    (target: number, px = 0, py = 0) => {
+      const v = viewRef.current
+      const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, target))
+      const k = zoom / v.zoom
+      apply({ zoom, x: px - (px - v.x) * k, y: py - (py - v.y) * k })
+    },
+    [apply],
+  )
+
+  const reset = useCallback(() => apply(FIT), [apply])
+  const zoomIn = useCallback(() => zoomAt(viewRef.current.zoom * 1.25), [zoomAt])
+  const zoomOut = useCallback(() => zoomAt(viewRef.current.zoom / 1.25), [zoomAt])
+
+  useEffect(() => {
+    viewRef.current = FIT
+    setView(FIT)
+  }, [resetKey])
+
+  useEffect(() => {
+    if (!container) return
+    const pointers = new Map<number, { x: number; y: number }>()
+    let moved = 0
+    let multiTouch = false
+    let lastTap = { time: 0, x: 0, y: 0 }
+
+    const fromCentre = (clientX: number, clientY: number) => {
+      const r = container.getBoundingClientRect()
+      return { x: clientX - r.left - r.width / 2, y: clientY - r.top - r.height / 2 }
+    }
+    const onControl = (e: Event) => !!(e.target as Element).closest("button")
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1
+      // Trackpad pinches arrive as ctrl+wheel with small deltas.
+      const delta = Math.max(-300, Math.min(300, e.deltaY * unit)) * (e.ctrlKey ? 0.01 : 0.0015)
+      const p = fromCentre(e.clientX, e.clientY)
+      zoomAt(viewRef.current.zoom * Math.exp(-delta), p.x, p.y)
+    }
+
+    const onDown = (e: PointerEvent) => {
+      if (onControl(e) || (e.pointerType === "mouse" && e.button !== 0)) return
+      if (pointers.size === 0) {
+        moved = 0
+        multiTouch = false
+      }
+      pointers.set(e.pointerId, fromCentre(e.clientX, e.clientY))
+      if (pointers.size > 1) multiTouch = true
+      try {
+        container.setPointerCapture(e.pointerId)
+      } catch {
+        // The pointer is already gone; its up/cancel event still cleans up.
+      }
+      setGesturing(true)
+    }
+
+    const onMove = (e: PointerEvent) => {
+      const prev = pointers.get(e.pointerId)
+      if (!prev) return
+      const now = fromCentre(e.clientX, e.clientY)
+      const v = viewRef.current
+      if (pointers.size === 1) {
+        moved += Math.hypot(now.x - prev.x, now.y - prev.y)
+        if (v.zoom > 1) apply({ zoom: v.zoom, x: v.x + now.x - prev.x, y: v.y + now.y - prev.y })
+      } else if (pointers.size === 2) {
+        const other = [...pointers].find(([id]) => id !== e.pointerId)![1]
+        const before = Math.hypot(prev.x - other.x, prev.y - other.y)
+        const after = Math.hypot(now.x - other.x, now.y - other.y)
+        const from = { x: (prev.x + other.x) / 2, y: (prev.y + other.y) / 2 }
+        const to = { x: (now.x + other.x) / 2, y: (now.y + other.y) / 2 }
+        const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, before > 0 ? (v.zoom * after) / before : v.zoom))
+        const k = zoom / v.zoom
+        apply({ zoom, x: to.x - (from.x - v.x) * k, y: to.y - (from.y - v.y) * k })
+      }
+      pointers.set(e.pointerId, now)
+    }
+
+    const onEnd = (e: PointerEvent) => {
+      const p = pointers.get(e.pointerId)
+      if (!p) return
+      pointers.delete(e.pointerId)
+      if (pointers.size > 0) return
+      setGesturing(false)
+      if (e.type !== "pointerup" || multiTouch || moved > TAP_SLOP) {
+        lastTap.time = 0
+        return
+      }
+      const isDouble = e.timeStamp - lastTap.time < DOUBLE_TAP_MS && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30
+      if (isDouble) {
+        lastTap.time = 0
+        if (viewRef.current.zoom > 1) apply(FIT)
+        else zoomAt(DOUBLE_TAP_ZOOM, p.x, p.y)
+      } else {
+        lastTap = { time: e.timeStamp, x: p.x, y: p.y }
+      }
+    }
+
+    // React attaches wheel listeners as passive, so this one is added by hand.
+    container.addEventListener("wheel", onWheel, { passive: false })
+    container.addEventListener("pointerdown", onDown)
+    container.addEventListener("pointermove", onMove)
+    container.addEventListener("pointerup", onEnd)
+    container.addEventListener("pointercancel", onEnd)
+    return () => {
+      container.removeEventListener("wheel", onWheel)
+      container.removeEventListener("pointerdown", onDown)
+      container.removeEventListener("pointermove", onMove)
+      container.removeEventListener("pointerup", onEnd)
+      container.removeEventListener("pointercancel", onEnd)
+    }
+  }, [container, apply, zoomAt])
+
+  return {
+    zoom: view.zoom,
+    containerRef,
+    contentRef,
+    containerStyle: {
+      touchAction: "none",
+      cursor: view.zoom > 1 ? (gesturing ? "grabbing" : "grab") : "default",
+    } as const,
+    contentStyle: {
+      transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+      transformOrigin: "center",
+      transition: gesturing ? "none" : "transform 0.1s ease-out",
+    } as const,
+    zoomIn,
+    zoomOut,
+    reset,
+  }
+}

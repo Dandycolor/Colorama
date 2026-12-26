@@ -29,9 +29,13 @@ interface Props {
   source: Blob | null
   items: PresetGridItem[]
   onSelect: (id: string) => void
+  /** Double click / double tap on a tile (the first click has already selected it). */
+  onOpen?: (id: string) => void
   className?: string
   emptyText?: string
 }
+
+const DOUBLE_CLICK_MS = 400
 
 type Limiter = <T>(job: () => Promise<T>) => Promise<T>
 
@@ -52,10 +56,20 @@ function createLimiter(concurrency: number): Limiter {
 
 const GridContext = createContext<{ sourceId: string; ready: boolean; aspect: number; limit: Limiter } | null>(null)
 
-export function PresetGrid({ sourceId, source, items, onSelect, className, emptyText }: Props) {
+export function PresetGrid({ sourceId, source, items, onSelect, onOpen, className, emptyText }: Props) {
   const [ready, setReady] = useState(false)
   const [aspect, setAspect] = useState(3 / 4)
   const limit = useMemo(() => createLimiter(2), [])
+
+  // Counted from clicks, not dblclick: iOS Safari does not send dblclick for taps.
+  const lastClick = useRef({ id: "", time: 0 })
+  const handleClick = (id: string) => {
+    const now = performance.now()
+    const isDouble = lastClick.current.id === id && now - lastClick.current.time < DOUBLE_CLICK_MS
+    lastClick.current = { id, time: isDouble ? 0 : now }
+    if (isDouble && onOpen) onOpen(id)
+    else onSelect(id)
+  }
 
   useEffect(() => {
     if (!source) return
@@ -87,7 +101,7 @@ export function PresetGrid({ sourceId, source, items, onSelect, className, empty
     <GridContext.Provider value={ctx}>
       <div className={cn("grid gap-2 grid-cols-[repeat(auto-fill,minmax(150px,1fr))]", className)}>
         {items.map((item) => (
-          <Tile key={item.id} item={item} onSelect={onSelect} />
+          <Tile key={item.id} item={item} onSelect={handleClick} />
         ))}
       </div>
     </GridContext.Provider>
@@ -148,7 +162,7 @@ function Tile({ item, onSelect }: { item: PresetGridItem; onSelect: (id: string)
       ref={ref}
       onClick={() => onSelect(item.id)}
       className={cn(
-        "group relative rounded-md overflow-hidden bg-muted/40 text-left transition-all",
+        "group relative touch-manipulation rounded-md overflow-hidden bg-muted/40 text-left transition-all",
         item.active ? "ring-2 ring-foreground" : "hover:ring-1 hover:ring-foreground/40",
       )}
       title={item.sublabel ? `${item.label} — ${item.sublabel}` : item.label}

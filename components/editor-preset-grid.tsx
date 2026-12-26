@@ -20,7 +20,7 @@ interface Props {
   autoStrength?: boolean
 }
 
-/** The current photo rendered with every preset; clicking a tile applies it. */
+/** The current photo rendered with every preset; a click applies a tile, a double click also returns to the photo. */
 export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose, compact, autoStrength }: Props) {
   const activeId = photo?.settings.presetId ?? null
 
@@ -75,6 +75,7 @@ export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose,
           source={photo?.file ?? null}
           items={items}
           onSelect={select}
+          onOpen={onClose}
           className={compact ? "grid-cols-[repeat(auto-fill,minmax(100px,1fr))]" : undefined}
           emptyText="Select a photo to compare presets"
         />

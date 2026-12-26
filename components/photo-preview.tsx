@@ -1,8 +1,6 @@
 "use client"
 
-import type React from "react"
-
-import { useEffect, useRef, useState, useCallback } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { Photo } from "@/lib/types"
 import { MoreHorizontal, ZoomIn, ZoomOut, Maximize2, Settings } from "lucide-react"
 import { useRouter } from "next/navigation"
@@ -15,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { createPreviewScheduler, loadPreviewSource } from "@/lib/render/renderer"
 import { formatExposure } from "@/lib/exif"
+import { useZoomPan } from "@/hooks/use-zoom-pan"
 
 interface PhotoPreviewProps {
   photo: Photo | null
@@ -23,79 +22,26 @@ interface PhotoPreviewProps {
 
 export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
   const router = useRouter()
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const containerRef = useRef<HTMLDivElement>(null)
   const schedulerRef = useRef<ReturnType<typeof createPreviewScheduler> | null>(null)
 
   // Id of the photo whose pixels the renderer currently holds.
   const [loadedId, setLoadedId] = useState<string | null>(null)
   const isInitialLoading = !!photo && loadedId !== photo.id
 
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
-  const [isDragging, setIsDragging] = useState(false)
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 })
-
   const photoId = photo?.id ?? null
   const photoFile = photo?.file ?? null
 
-  useEffect(() => {
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
-  }, [photoId])
-
-  const handleZoomIn = useCallback(() => {
-    setZoom((prev) => Math.min(prev * 1.2, 5))
-  }, [])
-
-  const handleZoomOut = useCallback(() => {
-    setZoom((prev) => Math.max(prev / 1.2, 0.1))
-  }, [])
-
-  const handleResetZoom = useCallback(() => {
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
-  }, [])
-
-  const handleWheel = useCallback((e: WheelEvent) => {
-    e.preventDefault()
-    const delta = e.deltaY > 0 ? 0.9 : 1.1
-    setZoom((prev) => Math.max(0.1, Math.min(5, prev * delta)))
-  }, [])
-
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      if (zoom > 1) {
-        setIsDragging(true)
-        setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y })
-      }
-    },
-    [zoom, pan],
-  )
-
-  const handleMouseMove = useCallback(
-    (e: React.MouseEvent) => {
-      if (isDragging) {
-        setPan({
-          x: e.clientX - dragStart.x,
-          y: e.clientY - dragStart.y,
-        })
-      }
-    },
-    [isDragging, dragStart],
-  )
-
-  const handleMouseUp = useCallback(() => {
-    setIsDragging(false)
-  }, [])
-
-  useEffect(() => {
-    const container = containerRef.current
-    if (!container) return
-
-    container.addEventListener("wheel", handleWheel, { passive: false })
-    return () => container.removeEventListener("wheel", handleWheel)
-  }, [handleWheel])
+  const {
+    zoom,
+    containerRef,
+    contentRef: canvasRef,
+    containerStyle,
+    contentStyle,
+    zoomIn,
+    zoomOut,
+    reset,
+  } = useZoomPan(photoId)
+  const zoomLabel = `${Math.round(zoom * 100)}%`
 
   // One frame scheduler per mounted preview; frames arrive from the render worker.
   useEffect(() => {
@@ -160,11 +106,7 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
       <div
         ref={containerRef}
         className="w-full h-full flex items-center justify-center overflow-hidden relative"
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        style={{ cursor: zoom > 1 ? (isDragging ? "grabbing" : "grab") : "default" }}
+        style={containerStyle}
       >
         {isInitialLoading && (
           <div className="absolute inset-0 flex items-center justify-center bg-background/50 z-10">
@@ -172,15 +114,18 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
           </div>
         )}
         <div className="absolute top-2 right-2 flex gap-1 z-20">
-          <Button size="sm" variant="secondary" className="h-7 w-7 p-0" onClick={handleZoomIn}>
+          <Button size="sm" variant="secondary" className="h-7 w-7 p-0" onClick={zoomIn}>
             <ZoomIn className="h-3 w-3" />
           </Button>
-          <Button size="sm" variant="secondary" className="h-7 w-7 p-0" onClick={handleZoomOut}>
+          <Button size="sm" variant="secondary" className="h-7 w-7 p-0" onClick={zoomOut}>
             <ZoomOut className="h-3 w-3" />
           </Button>
-          <Button size="sm" variant="secondary" className="h-7 w-7 p-0" onClick={handleResetZoom}>
-            <Maximize2 className="h-3 w-3" />
-          </Button>
+          {zoom > 1 && (
+            <Button size="sm" variant="secondary" className="h-7 px-2 text-xs tabular-nums" onClick={reset} title="Back to 100%">
+              {zoomLabel}
+              <Maximize2 className="h-3 w-3" />
+            </Button>
+          )}
         </div>
         <canvas
           ref={canvasRef}
@@ -190,9 +135,7 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
             height: "auto",
             maxWidth: "100%",
             maxHeight: "100%",
-            transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
-            transformOrigin: "center",
-            transition: isDragging ? "none" : "transform 0.1s ease-out",
+            ...contentStyle,
           }}
         />
       </div>
@@ -210,14 +153,20 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
           )}
         </div>
         <div className="flex items-center gap-1">
-          <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={handleZoomOut}>
+          <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={zoomOut}>
             <ZoomOut className="h-4 w-4" />
           </Button>
-          <span className="text-xs text-muted-foreground min-w-[3rem] text-center">{Math.round(zoom * 100)}%</span>
-          <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={handleZoomIn}>
+          <button
+            onClick={reset}
+            className="text-xs tabular-nums text-muted-foreground hover:text-foreground transition-colors min-w-[3rem] text-center"
+            title="Back to 100%"
+          >
+            {zoomLabel}
+          </button>
+          <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={zoomIn}>
             <ZoomIn className="h-4 w-4" />
           </Button>
-          <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={handleResetZoom}>
+          <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={reset} title="Back to 100%">
             <Maximize2 className="h-4 w-4" />
           </Button>
           <DropdownMenu>
@@ -239,11 +188,7 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
       <div
         ref={containerRef}
         className="flex-1 overflow-hidden flex items-center justify-center p-6 relative"
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        style={{ cursor: zoom > 1 ? (isDragging ? "grabbing" : "grab") : "default" }}
+        style={containerStyle}
       >
         {isInitialLoading && (
           <div className="absolute inset-0 flex items-center justify-center bg-background/50 z-10">
@@ -253,11 +198,7 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
         <canvas
           ref={canvasRef}
           className="max-w-full max-h-full object-contain"
-          style={{
-            transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
-            transformOrigin: "center",
-            transition: isDragging ? "none" : "transform 0.1s ease-out",
-          }}
+          style={contentStyle}
         />
       </div>
     </div>
