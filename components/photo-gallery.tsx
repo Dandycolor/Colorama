@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef } from "react"
 import type { Photo } from "@/lib/types"
 import { Check, ChevronLeft, ChevronRight, Plus, X, ImageIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useAutoHide } from "@/hooks/use-auto-hide"
 import { LibraryThumb } from "./library-thumb"
 import { CopyEditsBar, type CopyEditsProps } from "./copy-edits-bar"
 
@@ -23,12 +24,9 @@ interface PhotoGalleryProps {
   /** Autosave is not working (usually: browser storage is full). */
   saveFailed: boolean
   copyEdits: CopyEditsProps
-  /** Lies over the photo instead of taking space below it. */
+  /** Lies over the photo and hides while it is not in use. */
   floating: boolean
 }
-
-/** Room the photo leaves for the strip when it is fitted to the screen. */
-export const FILMSTRIP_HEIGHT = 102
 
 /** The library: a filmstrip under the photo. */
 export function PhotoGallery({
@@ -75,21 +73,33 @@ export function PhotoGallery({
     else if (left + 2 * margin > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = left + 2 * margin - strip.clientWidth
   }, [selectedPhotoId, photos.length])
 
+  // Stays while there is something to finish: no photo open, photos being
+  // picked, or edits that could not be saved.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const shown = useAutoHide(
+    rootRef,
+    `${selectedPhotoId} ${photos.length} ${copyEdits.copiedFrom}`,
+    floating && index >= 0 && marked.length === 0 && !saveFailed,
+  )
+
   const arrow =
     "p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-30 disabled:pointer-events-none"
 
   return (
     <div
+      ref={rootRef}
       // Only the controls and thumbnails catch the pointer; the photo around
       // them can still be dragged and zoomed.
       className={cn(
-        "group/strip shrink-0 min-w-0 pointer-events-none",
+        "group/strip shrink-0 min-w-0 pointer-events-none transition-opacity",
+        shown ? "duration-150" : "opacity-0 duration-300 has-[:focus-visible]:opacity-100",
         floating && "absolute inset-x-0 bottom-0 z-10 [--muted-foreground:rgb(255_255_255/0.75)]",
       )}
     >
       <div
         className={cn(
-          "flex items-center gap-2 h-6 px-3 transition-opacity *:pointer-events-auto",
+          "flex items-center gap-2 h-6 px-3 transition-opacity",
+          shown && "*:pointer-events-auto",
           // Readable on any photo without a backing.
           floating && "[filter:drop-shadow(0_1px_2px_rgb(0_0_0/0.9))]",
           // Stays in the background until it is needed.
@@ -141,7 +151,10 @@ export function PhotoGallery({
       ) : (
         <div
           ref={stripRef}
-          className="pointer-events-auto w-fit max-w-full flex gap-1.5 px-3 pt-0.5 pb-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className={cn(
+            "w-fit max-w-full flex gap-1.5 px-3 pt-0.5 pb-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            shown && "pointer-events-auto",
+          )}
           // A mouse wheel scrolls the strip sideways.
           onWheel={(e) => {
             if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY

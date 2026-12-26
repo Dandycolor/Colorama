@@ -15,7 +15,6 @@ import { Button } from "@/components/ui/button"
 import { createPreviewScheduler, loadPreviewSource } from "@/lib/render/renderer"
 import { cropKey } from "@/lib/crop"
 import { formatExposure } from "@/lib/exif"
-import { FILMSTRIP_HEIGHT } from "./photo-gallery"
 import { useZoomPan } from "@/hooks/use-zoom-pan"
 import { cn, isTextField } from "@/lib/utils"
 
@@ -258,8 +257,7 @@ export function PhotoPreview({ photo, compact = false, actions }: PhotoPreviewPr
       <div
         ref={containerRef}
         className="flex-1 overflow-hidden flex items-center justify-center p-4 relative"
-        // The photo fits above the filmstrip; zoomed in, it continues underneath.
-        style={{ ...containerStyle, paddingBottom: FILMSTRIP_HEIGHT + 10 }}
+        style={containerStyle}
       >
         {originalBadge}
         {isInitialLoading && (
