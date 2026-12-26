@@ -2,13 +2,14 @@
 // main-thread fallback. Pure: no DOM access, so it runs inside a Web Worker.
 //
 // Order (unchanged from the original renderer):
-//   LUT -> curves -> exposure/brightness/contrast -> tone ranges -> WB
+//   clarity/sharpness (detail.ts) -> LUT -> curves -> exposure/brightness/contrast -> tone ranges -> WB
 //   -> HSL -> saturation -> vibrance -> split toning -> fade -> grain -> vignette
 //
 // Everything that depends only on settings is precomputed once per frame,
 // and the per-pixel loop allocates nothing.
 
 import type { CurvePoint, HSLSettings, PhotoSettings } from "../types"
+import { applyDetail } from "./detail"
 
 /** Settings without the LUT payload — cheap to post to a worker. */
 export type RenderSettings = Omit<PhotoSettings, "lutData">
@@ -264,6 +265,10 @@ export function renderPixels(
   settings: RenderSettings,
   lut: LutTable | null,
 ): void {
+  if (settings.clarity || settings.sharpen) {
+    applyDetail(data, width, height, settings.clarity || 0, settings.sharpen || 0)
+  }
+
   const p = prepare(settings, lut)
   if (p.identity) return
 
