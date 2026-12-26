@@ -3,7 +3,7 @@
 import type React from "react"
 import { Crop, Check, ChevronDown, Upload, X, Trash2, Circle, LayoutGrid, Rows3, SlidersHorizontal, Share } from "lucide-react"
 import { useState, useCallback, useMemo, useEffect } from "react"
-import type { Photo, PhotoSettings, LoadedLUT } from "@/lib/types"
+import { DEFAULT_GRAIN_SIZE, type Photo, type PhotoSettings, type LoadedLUT } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 import { parseXMPPreset } from "@/lib/xmp-parser"
 import { parseLUT } from "@/lib/lut-parser"
@@ -619,6 +619,26 @@ export function SettingsPanel({
         {/* Effects Tab */}
         {activeTab === "effects" && (
           <div className="py-2">
+            <Section title="Film" defaultOpen={true}>
+              <SliderRow
+                label="Halation"
+                value={photo.settings.halation ?? 0}
+                onChange={(v) => updateSetting("halation", v)}
+                min={0}
+              />
+              <SliderRow
+                label="Film grain"
+                value={photo.settings.filmGrain ?? 0}
+                onChange={(v) => updateSetting("filmGrain", v)}
+                min={0}
+              />
+              <SliderRow
+                label="Grain size"
+                value={photo.settings.filmGrainSize ?? DEFAULT_GRAIN_SIZE}
+                onChange={(v) => updateSetting("filmGrainSize", v)}
+                min={0}
+              />
+            </Section>
             <Section title="Effects" defaultOpen={true}>
               <SliderRow label="Fade" value={photo.settings.fade} onChange={(v) => updateSetting("fade", v)} min={0} />
               <SliderRow

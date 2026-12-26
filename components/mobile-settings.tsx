@@ -3,7 +3,7 @@
 import type React from "react"
 import { useState, useCallback, useMemo, useRef, useEffect } from "react"
 import { Crop, Upload, Settings2, Circle, Download, ChevronDown, Trash2, LayoutGrid } from "lucide-react"
-import type { Photo, PhotoSettings, LoadedLUT } from "@/lib/types"
+import { DEFAULT_GRAIN_SIZE, type Photo, type PhotoSettings, type LoadedLUT } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 import { parseXMPPreset } from "@/lib/xmp-parser"
 import { parseLUT } from "@/lib/lut-parser"
@@ -570,6 +570,33 @@ export function MobileSettings({
           <div className="py-2">
             <Collapsible defaultOpen>
               <CollapsibleTrigger className="flex items-center justify-between w-full py-2 px-4">
+                <span className="text-sm font-medium">Film</span>
+                <ChevronDown className="w-4 h-4 text-muted-foreground" />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <MobileSliderRow
+                  label="Halation"
+                  value={settings.halation ?? 0}
+                  onChange={(v) => updateSetting("halation", v)}
+                  min={0}
+                />
+                <MobileSliderRow
+                  label="Film grain"
+                  value={settings.filmGrain ?? 0}
+                  onChange={(v) => updateSetting("filmGrain", v)}
+                  min={0}
+                />
+                <MobileSliderRow
+                  label="Grain size"
+                  value={settings.filmGrainSize ?? DEFAULT_GRAIN_SIZE}
+                  onChange={(v) => updateSetting("filmGrainSize", v)}
+                  min={0}
+                />
+              </CollapsibleContent>
+            </Collapsible>
+
+            <Collapsible defaultOpen>
+              <CollapsibleTrigger className="flex items-center justify-between w-full py-2 px-4 border-t border-border">
                 <span className="text-sm font-medium">Effects</span>
                 <ChevronDown className="w-4 h-4 text-muted-foreground" />
               </CollapsibleTrigger>

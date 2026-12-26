@@ -20,7 +20,7 @@ const SHARPEN_SIGMA = 0.8
 const SHARPEN_GAIN = 1.8
 
 /** Box blur with clamped edges, in place; `tmp` has the same size. */
-function boxBlur(src: Float32Array, tmp: Float32Array, w: number, h: number, radius: number) {
+export function boxBlur(src: Float32Array, tmp: Float32Array, w: number, h: number, radius: number) {
   const norm = 1 / (radius * 2 + 1)
   for (let y = 0; y < h; y++) {
     const o = y * w

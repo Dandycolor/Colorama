@@ -2,14 +2,15 @@
 // main-thread fallback. Pure: no DOM access, so it runs inside a Web Worker.
 //
 // Order (unchanged from the original renderer):
-//   clarity/sharpness (detail.ts) -> LUT -> curves -> exposure/brightness/contrast -> tone ranges -> WB
-//   -> user curves -> HSL -> user colour mixer -> saturation -> vibrance -> split toning -> fade -> grain -> vignette
+//   clarity/sharpness (detail.ts) -> halation (film.ts) -> LUT -> curves -> exposure/brightness/contrast -> tone ranges -> WB
+//   -> user curves -> HSL -> user colour mixer -> saturation -> vibrance -> split toning -> fade -> grain -> film grain -> vignette
 //
 // Everything that depends only on settings is precomputed once per frame,
 // and the per-pixel loop allocates nothing.
 
-import type { CurvePoint, HSLSettings, PhotoSettings } from "../types"
+import { DEFAULT_GRAIN_SIZE, type CurvePoint, type HSLSettings, type PhotoSettings } from "../types"
 import { applyDetail } from "./detail"
+import { applyHalation, FilmGrain } from "./film"
 import { channelTables, mixerTable, mixPixel, sampleTable } from "../user-color"
 
 /** Settings without the LUT payload — cheap to post to a worker. */
@@ -167,6 +168,7 @@ interface Prepared {
   fade: number
   grain: number
   vignette: number
+  filmGrain: number
   userCurves: ReturnType<typeof channelTables>
   mixer: Float32Array | null
 }
@@ -238,6 +240,7 @@ function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
     fade: (s.fade || 0) / 100,
     grain: s.grain > 0 ? s.grain / 100 : 0,
     vignette: s.vignette > 0 ? s.vignette / 100 : 0,
+    filmGrain: s.filmGrain || 0,
     userCurves: channelTables(s.userCurves),
     mixer: mixerTable(s.userHsl),
   }
@@ -260,6 +263,7 @@ function prepare(s: RenderSettings, lut: LutTable | null): Prepared {
     p.fade <= 0 &&
     !p.grain &&
     !p.vignette &&
+    !p.filmGrain &&
     !p.userCurves &&
     !p.mixer
   return p
@@ -276,6 +280,8 @@ export function renderPixels(
   if (settings.clarity || settings.sharpen) {
     applyDetail(data, width, height, settings.clarity || 0, settings.sharpen || 0)
   }
+
+  if (settings.halation) applyHalation(data, width, height, settings.halation)
 
   const p = prepare(settings, lut)
   if (p.identity) return
@@ -303,6 +309,7 @@ export function renderPixels(
     vignette,
     mixer,
   } = p
+  const film = p.filmGrain ? new FilmGrain(width, height, p.filmGrain, settings.filmGrainSize ?? DEFAULT_GRAIN_SIZE) : null
   const userR = p.userCurves ? p.userCurves[0] : null
   const userG = p.userCurves ? p.userCurves[1] : null
   const userB = p.userCurves ? p.userCurves[2] : null
@@ -351,6 +358,7 @@ export function renderPixels(
     // the same between lattice points and on them (no visible grid).
     const ny = wyA * wyA + wy * wy
     gx0 = -1
+    if (film) film.startRow(y)
     for (let x = 0; x < width; x++, i += 4) {
       let r = data[i]
       let g = data[i + 1]
@@ -560,6 +568,19 @@ export function renderPixels(
         r = r + noise
         g = g + noise
         b = b + noise
+        r = r < 0 ? 0 : r > 255 ? 255 : r
+        g = g < 0 ? 0 : g > 255 ? 255 : g
+        b = b < 0 ? 0 : b > 255 ? 255 : b
+      }
+
+      if (film) {
+        px[0] = r
+        px[1] = g
+        px[2] = b
+        film.apply(px, x)
+        r = px[0]
+        g = px[1]
+        b = px[2]
         r = r < 0 ? 0 : r > 255 ? 255 : r
         g = g < 0 ? 0 : g > 255 ? 255 : g
         b = b < 0 ? 0 : b > 255 ? 255 : b

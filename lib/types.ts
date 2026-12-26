@@ -82,6 +82,11 @@ export interface PhotoSettings {
   userCurves?: ToneCurves | null
   userHsl?: HSLSettings | null
 
+  /** Film effects (see render/film.ts), 0..100 each. */
+  halation?: number
+  filmGrain?: number
+  filmGrainSize?: number
+
   // LUT
   lutData: ImageData | null
   lutName: string | null
@@ -153,11 +158,16 @@ export const defaultSplitToning: SplitToning = {
   balance: 0,
 }
 
+export const DEFAULT_GRAIN_SIZE = 40
+
 export const defaultSettings: PhotoSettings = {
   presetId: null,
   crop: null,
   userCurves: null,
   userHsl: null,
+  halation: 0,
+  filmGrain: 0,
+  filmGrainSize: DEFAULT_GRAIN_SIZE,
   lutData: null,
   lutName: null,
   lutIntensity: 100,
