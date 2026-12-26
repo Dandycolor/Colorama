@@ -87,6 +87,14 @@ export interface PhotoSettings {
   filmGrain?: number
   filmGrainSize?: number
 
+  /** Lens effects around bright lights (see render/light.ts). */
+  bloom?: number
+  streaks?: number
+  lightThreshold?: number
+  streakLength?: number
+  /** -100 blue .. 100 amber. */
+  streakTemperature?: number
+
   // LUT
   lutData: ImageData | null
   lutName: string | null
@@ -160,6 +168,14 @@ export const defaultSplitToning: SplitToning = {
 
 export const DEFAULT_GRAIN_SIZE = 40
 
+export const defaultLight = {
+  bloom: 0,
+  streaks: 0,
+  lightThreshold: 70,
+  streakLength: 50,
+  streakTemperature: -60,
+}
+
 export const defaultSettings: PhotoSettings = {
   presetId: null,
   crop: null,
@@ -168,6 +184,7 @@ export const defaultSettings: PhotoSettings = {
   halation: 0,
   filmGrain: 0,
   filmGrainSize: DEFAULT_GRAIN_SIZE,
+  ...defaultLight,
   lutData: null,
   lutName: null,
   lutIntensity: 100,

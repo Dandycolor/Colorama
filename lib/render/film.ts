@@ -22,7 +22,7 @@ const RINGS = [
   { radius: 9, color: [1.15, 0.26, 0.05] },
 ]
 
-const TO_LINEAR = new Float32Array(256)
+export const TO_LINEAR = new Float32Array(256)
 for (let i = 0; i < 256; i++) {
   const v = i / 255
   TO_LINEAR[i] = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
@@ -35,7 +35,7 @@ for (let i = 0; i <= 2048; i++) {
 }
 
 /** Deterministic noise in [0, 1). */
-function hash(x: number, y: number): number {
+export function hash(x: number, y: number): number {
   let h = Math.imul(x + 0x3c6ef372, 0x27d4eb2d) ^ Math.imul(y + 0x9e3779b9, 0x165667b1)
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b)
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
@@ -140,7 +140,7 @@ export function applyHalation(data: Uint8ClampedArray, width: number, height: nu
 }
 
 /** Adds linear light to a 0..255 value; approaches white without clipping. */
-function addLight(value: number, light: number): number {
+export function addLight(value: number, light: number): number {
   const base = TO_LINEAR[value]
   const sum = base + (light / (1 + light)) * (1 - base)
   const pos = Math.sqrt(sum) * 2048

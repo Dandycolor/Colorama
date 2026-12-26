@@ -2,15 +2,16 @@
 // main-thread fallback. Pure: no DOM access, so it runs inside a Web Worker.
 //
 // Order (unchanged from the original renderer):
-//   clarity/sharpness (detail.ts) -> halation (film.ts) -> LUT -> curves -> exposure/brightness/contrast -> tone ranges -> WB
+//   clarity/sharpness (detail.ts) -> halation (film.ts) -> bloom/streaks (light.ts) -> LUT -> curves -> exposure/brightness/contrast -> tone ranges -> WB
 //   -> user curves -> HSL -> user colour mixer -> saturation -> vibrance -> split toning -> fade -> grain -> film grain -> vignette
 //
 // Everything that depends only on settings is precomputed once per frame,
 // and the per-pixel loop allocates nothing.
 
-import { DEFAULT_GRAIN_SIZE, type CurvePoint, type HSLSettings, type PhotoSettings } from "../types"
+import { DEFAULT_GRAIN_SIZE, defaultLight, type CurvePoint, type HSLSettings, type PhotoSettings } from "../types"
 import { applyDetail } from "./detail"
 import { applyHalation, FilmGrain } from "./film"
+import { applyLight } from "./light"
 import { channelTables, mixerTable, mixPixel, sampleTable } from "../user-color"
 
 /** Settings without the LUT payload — cheap to post to a worker. */
@@ -282,6 +283,15 @@ export function renderPixels(
   }
 
   if (settings.halation) applyHalation(data, width, height, settings.halation)
+  if (settings.bloom || settings.streaks) {
+    applyLight(data, width, height, {
+      bloom: settings.bloom ?? 0,
+      streaks: settings.streaks ?? 0,
+      threshold: settings.lightThreshold ?? defaultLight.lightThreshold,
+      length: settings.streakLength ?? defaultLight.streakLength,
+      temperature: settings.streakTemperature ?? defaultLight.streakTemperature,
+    })
+  }
 
   const p = prepare(settings, lut)
   if (p.identity) return

@@ -3,7 +3,7 @@
 import type React from "react"
 import { Crop, Check, ChevronDown, Upload, X, Trash2, Circle, LayoutGrid, Rows3, SlidersHorizontal, Share } from "lucide-react"
 import { useState, useCallback, useMemo, useEffect } from "react"
-import { DEFAULT_GRAIN_SIZE, type Photo, type PhotoSettings, type LoadedLUT } from "@/lib/types"
+import { DEFAULT_GRAIN_SIZE, defaultLight, type Photo, type PhotoSettings, type LoadedLUT } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 import { parseXMPPreset } from "@/lib/xmp-parser"
 import { parseLUT } from "@/lib/lut-parser"
@@ -637,6 +637,37 @@ export function SettingsPanel({
                 value={photo.settings.filmGrainSize ?? DEFAULT_GRAIN_SIZE}
                 onChange={(v) => updateSetting("filmGrainSize", v)}
                 min={0}
+              />
+            </Section>
+            <Section title="Light" defaultOpen={true}>
+              <SliderRow
+                label="Bloom"
+                value={photo.settings.bloom ?? defaultLight.bloom}
+                onChange={(v) => updateSetting("bloom", v)}
+                min={0}
+              />
+              <SliderRow
+                label="Streaks"
+                value={photo.settings.streaks ?? defaultLight.streaks}
+                onChange={(v) => updateSetting("streaks", v)}
+                min={0}
+              />
+              <SliderRow
+                label="Threshold"
+                value={photo.settings.lightThreshold ?? defaultLight.lightThreshold}
+                onChange={(v) => updateSetting("lightThreshold", v)}
+                min={0}
+              />
+              <SliderRow
+                label="Streak length"
+                value={photo.settings.streakLength ?? defaultLight.streakLength}
+                onChange={(v) => updateSetting("streakLength", v)}
+                min={0}
+              />
+              <SliderRow
+                label="Streak color"
+                value={photo.settings.streakTemperature ?? defaultLight.streakTemperature}
+                onChange={(v) => updateSetting("streakTemperature", v)}
               />
             </Section>
             <Section title="Effects" defaultOpen={true}>

@@ -3,7 +3,7 @@
 import type React from "react"
 import { useState, useCallback, useMemo, useRef, useEffect } from "react"
 import { Crop, Upload, Settings2, Circle, Download, ChevronDown, Trash2, LayoutGrid } from "lucide-react"
-import { DEFAULT_GRAIN_SIZE, type Photo, type PhotoSettings, type LoadedLUT } from "@/lib/types"
+import { DEFAULT_GRAIN_SIZE, defaultLight, type Photo, type PhotoSettings, type LoadedLUT } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 import { parseXMPPreset } from "@/lib/xmp-parser"
 import { parseLUT } from "@/lib/lut-parser"
@@ -591,6 +591,44 @@ export function MobileSettings({
                   value={settings.filmGrainSize ?? DEFAULT_GRAIN_SIZE}
                   onChange={(v) => updateSetting("filmGrainSize", v)}
                   min={0}
+                />
+              </CollapsibleContent>
+            </Collapsible>
+
+            <Collapsible defaultOpen>
+              <CollapsibleTrigger className="flex items-center justify-between w-full py-2 px-4 border-t border-border">
+                <span className="text-sm font-medium">Light</span>
+                <ChevronDown className="w-4 h-4 text-muted-foreground" />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <MobileSliderRow
+                  label="Bloom"
+                  value={settings.bloom ?? defaultLight.bloom}
+                  onChange={(v) => updateSetting("bloom", v)}
+                  min={0}
+                />
+                <MobileSliderRow
+                  label="Streaks"
+                  value={settings.streaks ?? defaultLight.streaks}
+                  onChange={(v) => updateSetting("streaks", v)}
+                  min={0}
+                />
+                <MobileSliderRow
+                  label="Threshold"
+                  value={settings.lightThreshold ?? defaultLight.lightThreshold}
+                  onChange={(v) => updateSetting("lightThreshold", v)}
+                  min={0}
+                />
+                <MobileSliderRow
+                  label="Streak length"
+                  value={settings.streakLength ?? defaultLight.streakLength}
+                  onChange={(v) => updateSetting("streakLength", v)}
+                  min={0}
+                />
+                <MobileSliderRow
+                  label="Streak color"
+                  value={settings.streakTemperature ?? defaultLight.streakTemperature}
+                  onChange={(v) => updateSetting("streakTemperature", v)}
                 />
               </CollapsibleContent>
             </Collapsible>
