@@ -54,7 +54,9 @@ function workerSupported(): boolean {
 
 let worker: Worker | null = null
 let local: RenderEngine | null = null
-const sentLuts = new Set<number>()
+/** LUTs kept by the renderer, least recently used first. A 64³ one takes 1 MB. */
+const MAX_LUTS = 64
+const loadedLuts = new Set<number>()
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
 let seq = 0
 
@@ -76,7 +78,7 @@ function failWorker(reason: string) {
   worker = null
   for (const p of pending.values()) p.reject(new Error(reason))
   pending.clear()
-  sentLuts.clear()
+  loadedLuts.clear()
   currentSource = null
   thumbSource = null
   analysisLoaded.length = 0
@@ -117,14 +119,20 @@ function post(msg: WorkerRequest, transfer: Transferable[] = []) {
 function ensureLut(lut: ImageData | null): number | null {
   const id = lutIdFor(lut)
   if (id == null || !lut) return null
-  if (getWorker()) {
-    if (!sentLuts.has(id)) {
-      // Copy so the main-thread ImageData stays intact.
-      post({ type: "lut", id, lut: { ...toLutTable(lut), data: new Uint8ClampedArray(lut.data) } })
-      sentLuts.add(id)
-    }
-  } else {
-    getLocal().addLut(id, toLutTable(lut))
+  const viaWorker = !!getWorker()
+  if (loadedLuts.delete(id)) {
+    loadedLuts.add(id) // most recently used last
+    return id
+  }
+  // Copy for the worker so the main-thread ImageData stays intact.
+  if (viaWorker) post({ type: "lut", id, lut: { ...toLutTable(lut), data: new Uint8ClampedArray(lut.data) } })
+  else getLocal().addLut(id, toLutTable(lut))
+  loadedLuts.add(id)
+  if (loadedLuts.size > MAX_LUTS) {
+    const oldest = loadedLuts.values().next().value as number
+    loadedLuts.delete(oldest)
+    if (viaWorker) post({ type: "drop-lut", id: oldest })
+    else getLocal().dropLut(oldest)
   }
   return id
 }

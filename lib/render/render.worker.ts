@@ -5,6 +5,7 @@ import type { AutoStrengthResult, StrengthHints } from "./auto-strength"
 
 export type WorkerRequest =
   | { type: "lut"; id: number; lut: LutTable }
+  | { type: "drop-lut"; id: number }
   | { type: "source"; id: string; image: ImageBitmap }
   | { type: "preview"; seq: number; sourceId: string; settings: RenderSettings; lutId: number | null }
   | { type: "thumb-source"; id: string; image: ImageBitmap }
@@ -28,6 +29,9 @@ ctx.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     switch (msg.type) {
       case "lut":
         engine.addLut(msg.id, msg.lut)
+        break
+      case "drop-lut":
+        engine.dropLut(msg.id)
         break
       case "source":
         engine.setSource(msg.id, msg.image)

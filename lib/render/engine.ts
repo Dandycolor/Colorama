@@ -11,8 +11,6 @@ export const ANALYSIS_CACHE = 12
 type AnyCanvas = OffscreenCanvas | HTMLCanvasElement
 type Ctx2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
 
-const MAX_LUTS = 16
-
 function ctx2d(canvas: AnyCanvas, readback: boolean): Ctx2D {
   return canvas.getContext("2d", { willReadFrequently: readback }) as Ctx2D
 }
@@ -27,13 +25,19 @@ export class RenderEngine {
 
   addLut(id: number, lut: LutTable) {
     this.luts.set(id, lut)
-    if (this.luts.size > MAX_LUTS) {
-      this.luts.delete(this.luts.keys().next().value as number)
-    }
+  }
+
+  /** The client decides what to drop (renderer.ts), so both sides always agree on what is loaded. */
+  dropLut(id: number) {
+    this.luts.delete(id)
   }
 
   private lut(id: number | null): LutTable | null {
-    return id == null ? null : (this.luts.get(id) ?? null)
+    if (id == null) return null
+    const lut = this.luts.get(id)
+    // Never fall back to "no LUT": the photo would silently come out unfiltered.
+    if (!lut) throw new Error(`LUT ${id} is not loaded`)
+    return lut
   }
 
   /** Decodes a (pre-scaled) preview image once; later frames reuse its pixels. */
@@ -110,6 +114,7 @@ export class RenderEngine {
 
   /** Full-resolution render straight to an encoded JPEG. */
   async exportImage(file: Blob, settings: RenderSettings, lutId: number | null, quality: number): Promise<Blob> {
+    const lut = this.lut(lutId) // before the first await: it may be dropped meanwhile
     const image = await createImageBitmap(file)
     const { crop } = settings
     const { width, height } = crop ? croppedSize(image, crop) : image
@@ -119,7 +124,7 @@ export class RenderEngine {
     else ctx.drawImage(image, 0, 0)
     image.close()
     const data = ctx.getImageData(0, 0, width, height)
-    renderPixels(data.data, width, height, settings, this.lut(lutId))
+    renderPixels(data.data, width, height, settings, lut)
     ctx.putImageData(data, 0, 0)
     if ("convertToBlob" in canvas) {
       return canvas.convertToBlob({ type: "image/jpeg", quality })
