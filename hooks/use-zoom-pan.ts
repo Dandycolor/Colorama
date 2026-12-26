@@ -21,6 +21,18 @@ interface View {
 const FIT: View = { zoom: 1, x: 0, y: 0 }
 
 /**
+ * Centre of the unzoomed photo, measured from the container's centre. Not zero
+ * when the container has uneven padding (room for the filmstrip).
+ */
+function restOffset(container: HTMLElement, el: HTMLElement | null) {
+  if (!el) return { x: 0, y: 0 }
+  return {
+    x: el.offsetLeft + el.offsetWidth / 2 - container.clientWidth / 2,
+    y: el.offsetTop + el.offsetHeight / 2 - container.clientHeight / 2,
+  }
+}
+
+/**
  * Zoom and pan for a photo centred in a container: wheel / trackpad pinch,
  * two-finger pinch, one-pointer drag, and double click / double tap to toggle
  * between 100% and a close-up. Pressing and holding reports `holding`. Zoom keeps the point under the cursor in place.
@@ -39,13 +51,16 @@ export function useZoomPan(resetKey: string | null) {
     (next: View) => {
       const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next.zoom))
       const el = contentRef.current
-      // Keep the photo from being dragged out of sight.
-      const maxX = el && container ? Math.max(0, (el.offsetWidth * zoom - container.clientWidth) / 2) : 0
-      const maxY = el && container ? Math.max(0, (el.offsetHeight * zoom - container.clientHeight) / 2) : 0
-      const clamped = {
-        zoom,
-        x: Math.max(-maxX, Math.min(maxX, next.x)),
-        y: Math.max(-maxY, Math.min(maxY, next.y)),
+      const clamped = { zoom, x: 0, y: 0 }
+      if (el && container) {
+        // Keep the photo from being dragged out of sight. Its bottom edge may
+        // come up to the padding, so nothing stays hidden under the filmstrip.
+        const rest = restOffset(container, el)
+        const padBottom = parseFloat(getComputedStyle(container).paddingBottom) || 0
+        const spareX = (el.offsetWidth * zoom - container.clientWidth) / 2
+        const spareY = (el.offsetHeight * zoom - container.clientHeight) / 2
+        clamped.x = Math.max(Math.min(0, -spareX - rest.x), Math.min(Math.max(0, spareX - rest.x), next.x))
+        clamped.y = Math.max(Math.min(0, -spareY - rest.y - padBottom), Math.min(Math.max(0, spareY - rest.y), next.y))
       }
       viewRef.current = clamped
       setView(clamped)
@@ -53,7 +68,7 @@ export function useZoomPan(resetKey: string | null) {
     [container],
   )
 
-  /** Zooms so that the point (px, py), measured from the container's centre, stays put. */
+  /** Zooms so that the point (px, py), measured from the unzoomed photo's centre, stays put. */
   const zoomAt = useCallback(
     (target: number, px = 0, py = 0) => {
       const v = viewRef.current
@@ -84,7 +99,8 @@ export function useZoomPan(resetKey: string | null) {
 
     const fromCentre = (clientX: number, clientY: number) => {
       const r = container.getBoundingClientRect()
-      return { x: clientX - r.left - r.width / 2, y: clientY - r.top - r.height / 2 }
+      const rest = restOffset(container, contentRef.current)
+      return { x: clientX - r.left - r.width / 2 - rest.x, y: clientY - r.top - r.height / 2 - rest.y }
     }
     const stopHold = () => {
       clearTimeout(holdTimer)

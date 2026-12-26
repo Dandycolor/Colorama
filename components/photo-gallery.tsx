@@ -23,7 +23,12 @@ interface PhotoGalleryProps {
   /** Autosave is not working (usually: browser storage is full). */
   saveFailed: boolean
   copyEdits: CopyEditsProps
+  /** Lies over the photo instead of taking space below it. */
+  floating: boolean
 }
+
+/** Room the photo leaves for the strip when it is fitted to the screen. */
+export const FILMSTRIP_HEIGHT = 102
 
 /** The library: a filmstrip under the photo. */
 export function PhotoGallery({
@@ -37,18 +42,8 @@ export function PhotoGallery({
   onClear,
   saveFailed,
   copyEdits,
+  floating,
 }: PhotoGalleryProps) {
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault()
-      const files = e.dataTransfer.files
-      if (files.length > 0) {
-        onAddPhotos(files)
-      }
-    },
-    [onAddPhotos],
-  )
-
   const handleFileSelect = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = e.target.files
@@ -85,15 +80,20 @@ export function PhotoGallery({
 
   return (
     <div
-      className="group/strip shrink-0 min-w-0"
-      onDrop={handleDrop}
-      onDragOver={(e) => e.preventDefault()}
+      // Only the controls and thumbnails catch the pointer; the photo around
+      // them can still be dragged and zoomed.
+      className={cn(
+        "group/strip shrink-0 min-w-0 pointer-events-none",
+        floating && "absolute inset-x-0 bottom-0 z-10 [--muted-foreground:rgb(255_255_255/0.75)]",
+      )}
     >
       <div
         className={cn(
-          "flex items-center gap-2 h-6 px-3 transition-opacity",
+          "flex items-center gap-2 h-6 px-3 transition-opacity *:pointer-events-auto",
+          // Readable on any photo without a backing.
+          floating && "[filter:drop-shadow(0_1px_2px_rgb(0_0_0/0.9))]",
           // Stays in the background until it is needed.
-          !saveFailed && "opacity-60 group-hover/strip:opacity-100 focus-within:opacity-100",
+          !saveFailed && "opacity-80 group-hover/strip:opacity-100 focus-within:opacity-100",
         )}
       >
         <span className="text-[10px] text-muted-foreground font-mono tabular-nums whitespace-nowrap">
@@ -141,7 +141,7 @@ export function PhotoGallery({
       ) : (
         <div
           ref={stripRef}
-          className="flex gap-1.5 px-3 pt-0.5 pb-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="pointer-events-auto w-fit max-w-full flex gap-1.5 px-3 pt-0.5 pb-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           // A mouse wheel scrolls the strip sideways.
           onWheel={(e) => {
             if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
@@ -159,11 +159,11 @@ export function PhotoGallery({
                 }}
                 title={photo.name}
                 className={cn(
-                  "group w-[68px] shrink-0 cursor-pointer select-none transition-opacity",
-                  !current && "opacity-70 hover:opacity-100",
+                  "group w-[84px] shrink-0 cursor-pointer select-none transition",
+                  !current && "brightness-75 hover:brightness-100",
                 )}
               >
-                <div className={cn("relative h-11 rounded-[3px] overflow-hidden", current && "ring-1 ring-foreground/70")}>
+                <div className={cn("relative h-14 rounded-[3px] overflow-hidden", current && "ring-1 ring-foreground/70")}>
                   <LibraryThumb photo={photo} />
                   {(marked.length > 0 || copyEdits.copiedFrom !== null) && (
                     <button
@@ -202,7 +202,13 @@ export function PhotoGallery({
                     />
                   )}
                 </div>
-                <p className={cn("mt-0.5 text-[9px] leading-3 truncate", current ? "text-foreground" : "text-muted-foreground")}>
+                <p
+                  className={cn(
+                    "mt-0.5 text-[9px] leading-3 truncate",
+                    current ? "text-foreground" : "text-muted-foreground",
+                    floating && "[filter:drop-shadow(0_1px_2px_rgb(0_0_0/0.9))]",
+                  )}
+                >
                   {photo.name}
                 </p>
               </div>

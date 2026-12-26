@@ -372,7 +372,14 @@ export function PhotoEditor() {
     <>
     {cropEditor}
     <div className="h-screen flex overflow-hidden" inert={cropping}>
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div
+        className="relative flex-1 min-w-0 flex flex-col"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault()
+          if (e.dataTransfer.files.length > 0) addPhotos(e.dataTransfer.files)
+        }}
+      >
         {showPresetGrid ? (
           presetGrid()
         ) : cropping ? (
@@ -392,6 +399,7 @@ export function PhotoEditor() {
           onClear={clearLibrary}
           saveFailed={saveFailed}
           copyEdits={copyProps}
+          floating={!showPresetGrid}
         />
       </div>
 
