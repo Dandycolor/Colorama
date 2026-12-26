@@ -6,6 +6,7 @@ import { useCallback } from "react"
 import type { Photo } from "@/lib/types"
 import { Plus, X, ImageIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { CopyEditsBar, type CopyEditsProps } from "./copy-edits-bar"
 
 interface PhotoGalleryProps {
   photos: Photo[]
@@ -16,6 +17,7 @@ interface PhotoGalleryProps {
   onClear: () => void
   /** Autosave is not working (usually: browser storage is full). */
   saveFailed: boolean
+  copyEdits: CopyEditsProps
 }
 
 export function PhotoGallery({
@@ -26,6 +28,7 @@ export function PhotoGallery({
   onRemovePhoto,
   onClear,
   saveFailed,
+  copyEdits,
 }: PhotoGalleryProps) {
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
@@ -119,6 +122,7 @@ export function PhotoGallery({
       </div>
 
       <div className="px-3 py-2 border-t border-border shrink-0">
+        {photos.length > 0 && <CopyEditsBar {...copyEdits} className="justify-center mb-1.5" />}
         <p className="text-[10px] text-muted-foreground text-center">
           {photos.length} photo{photos.length !== 1 ? "s" : ""}
           {photos.length > 0 && (

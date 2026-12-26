@@ -5,6 +5,7 @@ import { useCallback, useRef } from "react"
 import type { Photo } from "@/lib/types"
 import { Plus, X } from 'lucide-react'
 import { cn } from "@/lib/utils"
+import { CopyEditsBar, type CopyEditsProps } from "./copy-edits-bar"
 
 interface MobileGalleryProps {
   photos: Photo[]
@@ -14,6 +15,7 @@ interface MobileGalleryProps {
   onRemovePhoto: (id: string) => void
   onClear: () => void
   saveFailed: boolean
+  copyEdits: CopyEditsProps
 }
 
 export function MobileGallery({
@@ -24,6 +26,7 @@ export function MobileGallery({
   onRemovePhoto,
   onClear,
   saveFailed,
+  copyEdits,
 }: MobileGalleryProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -42,8 +45,11 @@ export function MobileGallery({
   return (
     <div className="border-t border-border bg-sidebar">
       <div className="flex items-center justify-between px-3 py-2">
-        <span className="text-xs text-muted-foreground uppercase tracking-wider">Library</span>
-        {saveFailed && <span className="text-[10px] text-destructive">Not saved: storage is full or off</span>}
+        {photos.length > 0 ? (
+          <CopyEditsBar {...copyEdits} className="-ml-1.5" />
+        ) : (
+          <span className="text-xs text-muted-foreground uppercase tracking-wider">Library</span>
+        )}
         <div className="flex items-center gap-2">
         {photos.length > 0 && (
           <button onClick={onClear} className="px-1 py-1 text-xs text-muted-foreground hover:text-foreground">
@@ -65,6 +71,10 @@ export function MobileGallery({
         </label>
         </div>
       </div>
+
+      {saveFailed && (
+        <p className="px-3 pb-1.5 text-[10px] text-destructive">Not saved: storage is full or off</p>
+      )}
 
       <div className="overflow-x-auto scrollbar-hide">
         <div className="flex gap-2 px-3 pb-3 min-w-max">

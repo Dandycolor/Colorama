@@ -61,6 +61,10 @@ export function PhotoEditor() {
     setAutoStrength,
     resetSettings,
     resetLook,
+    copiedFrom,
+    copyEdits,
+    pasteEditsToSelected,
+    pasteEditsToAll,
   } = usePhotoEditor()
 
   const [loadedLuts, setLoadedLuts] = useState<LoadedLUT[]>([])
@@ -84,12 +88,24 @@ export function PhotoEditor() {
       const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.replace("Key", "").toLowerCase()
       if (key === "z") (e.shiftKey ? redo : undo)()
       else if (key === "y" && !e.shiftKey) redo()
+      // Selected text on the page keeps its normal copy.
+      else if (key === "c" && !e.shiftKey && selectedPhotoId && !window.getSelection()?.toString()) copyEdits()
+      else if (key === "v" && copiedFrom !== null) (e.shiftKey ? pasteEditsToAll : pasteEditsToSelected)()
       else return
       e.preventDefault()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [undo, redo, cropping])
+  }, [undo, redo, cropping, selectedPhotoId, copiedFrom, copyEdits, pasteEditsToSelected, pasteEditsToAll])
+
+  const copyProps = {
+    copiedFrom,
+    hasSelection: !!selectedPhoto,
+    photoCount: photos.length,
+    onCopy: copyEdits,
+    onPaste: pasteEditsToSelected,
+    onPasteAll: pasteEditsToAll,
+  }
 
   const cropEditor = cropping && (
     <CropEditor
@@ -234,6 +250,7 @@ export function PhotoEditor() {
             onRemovePhoto={removePhoto}
             onClear={clearLibrary}
             saveFailed={saveFailed}
+            copyEdits={copyProps}
           />
         </div>
 
@@ -279,6 +296,7 @@ export function PhotoEditor() {
         onRemovePhoto={removePhoto}
         onClear={clearLibrary}
         saveFailed={saveFailed}
+        copyEdits={copyProps}
       />
 
       {showPresetGrid ? (

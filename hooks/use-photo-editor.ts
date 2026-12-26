@@ -431,6 +431,61 @@ export function usePhotoEditor() {
     [updatePhotoSettings],
   )
 
+  // ---- Copying edits between photos ----------------------------------------
+
+  const [copiedEdits, setCopiedEdits] = useState<Photo | null>(null)
+
+  const copyEdits = useCallback(() => {
+    const photo = photosRef.current.find((p) => p.id === selectedRef.current)
+    if (photo) setCopiedEdits(photo)
+  }, [])
+
+  /** Gives the photos the copied edits as one undo step. Each keeps its own crop. */
+  const pasteEdits = useCallback(
+    async (ids: string[]) => {
+      if (!copiedEdits) return
+      const { crop: _, ...edits } = copiedEdits.settings
+      const group = crypto.randomUUID()
+      // An automatic strength was chosen for the copied photo, so it is scaled
+      // by how much more or less of the bare LUT the other photo takes. Manual
+      // changes stay out of the measurement, or auto would work against them.
+      const bareLut: PhotoSettings = {
+        ...defaultSettings,
+        lutData: edits.lutData,
+        lutName: edits.lutName,
+        lutMaxIntensity: edits.lutMaxIntensity,
+      }
+      let reference: Promise<Partial<PhotoSettings>> | null = null
+      for (const id of ids) {
+        const photo = photosRef.current.find((p) => p.id === id)
+        // Already has exactly these edits: the photo they were copied from.
+        if (!photo || (Object.keys(edits) as (keyof typeof edits)[]).every((k) => Object.is(photo.settings[k], edits[k]))) {
+          continue
+        }
+        let adapted: Partial<PhotoSettings> = {}
+        if (edits.lutAuto) {
+          try {
+            reference ??= adaptStrength(copiedEdits, bareLut)
+            const [from, to] = await Promise.all([reference, adaptStrength(photo, bareLut)])
+            if (from.lutIntensity && to.lutIntensity !== undefined) {
+              const scaled = Math.round((edits.lutIntensity * to.lutIntensity) / from.lutIntensity)
+              adapted = { ...to, lutIntensity: Math.min(edits.lutMaxIntensity ?? 100, scaled) }
+            }
+          } catch (error) {
+            console.error("Auto strength failed:", error)
+          }
+        }
+        updatePhotoSettings(id, { ...edits, ...adapted }, group)
+      }
+    },
+    [copiedEdits, updatePhotoSettings],
+  )
+  const pasteEditsToSelected = useCallback(
+    () => void (selectedRef.current && pasteEdits([selectedRef.current])),
+    [pasteEdits],
+  )
+  const pasteEditsToAll = useCallback(() => void pasteEdits(photosRef.current.map((p) => p.id)), [pasteEdits])
+
   return {
     photos,
     selectedPhoto,
@@ -452,5 +507,9 @@ export function usePhotoEditor() {
     setAutoStrength,
     resetSettings,
     resetLook,
+    copiedFrom: copiedEdits?.name ?? null,
+    copyEdits,
+    pasteEditsToSelected,
+    pasteEditsToAll,
   }
 }
