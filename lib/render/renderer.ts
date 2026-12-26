@@ -230,8 +230,8 @@ export function createPreviewScheduler(onFrame: (frame: Frame) => void) {
 
 // ---- Thumbnails (preset grids) ------------------------------------------
 
-/** Long edge of preset grid thumbnails. */
-export const THUMB_EDGE = 480
+/** Long edges of preset grid thumbnails: the smallest that is sharp at the tile size is used. */
+export const THUMB_EDGES = [480, 960, 1600] as const
 
 let thumbSource: string | null = null
 let thumbGeneration = 0
@@ -264,9 +264,10 @@ export async function loadThumbSource(
   id: string,
   file: Blob,
   crop?: Crop | null,
+  edge: number = THUMB_EDGES[0],
 ): Promise<{ width: number; height: number } | null> {
   const generation = ++thumbGeneration
-  const { image } = await decodeScaled(file, THUMB_EDGE, crop)
+  const { image } = await decodeScaled(file, edge, crop)
   if (generation !== thumbGeneration) {
     image.close()
     return null

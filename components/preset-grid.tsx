@@ -7,7 +7,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { loadThumbSource, renderThumb } from "@/lib/render/renderer"
+import { loadThumbSource, renderThumb, THUMB_EDGES } from "@/lib/render/renderer"
 import type { PhotoSettings } from "@/lib/types"
 import { StarButton } from "./star-button"
 import { cropKey, type Crop } from "@/lib/crop"
@@ -39,6 +39,10 @@ interface Props {
   onToggleStar?: (id: string) => void
   className?: string
   emptyText?: string
+  /** Fixed number of columns; without it the grid fills itself (see className). */
+  columns?: number
+  /** Width of a tile in CSS px, to render large tiles at a higher resolution. */
+  tileWidth?: number
 }
 
 const DOUBLE_CLICK_MS = 400
@@ -60,15 +64,18 @@ function createLimiter(concurrency: number): Limiter {
   }
 }
 
-const GridContext = createContext<{ sourceId: string; ready: boolean; aspect: number; limit: Limiter } | null>(null)
+const GridContext = createContext<{ photoId: string; sourceId: string; edge: number; ready: boolean; aspect: number; limit: Limiter } | null>(null)
 
-export function PresetGrid({ sourceId: baseId, source, crop, items, onSelect, onOpen, onToggleStar, className, emptyText }: Props) {
-  const sourceId = baseId + cropKey(crop)
+export function PresetGrid({ sourceId: baseId, source, crop, items, onSelect, onOpen, onToggleStar, className, emptyText, columns, tileWidth = 0 }: Props) {
+  const photoId = baseId + cropKey(crop)
   const cropRef = useRef(crop)
   cropRef.current = crop
   const [ready, setReady] = useState(false)
   const [aspect, setAspect] = useState(3 / 4)
   const limit = useMemo(() => createLimiter(2), [])
+  const needed = tileWidth * Math.max(1, 1 / aspect) * (typeof window === "undefined" ? 1 : window.devicePixelRatio)
+  const edge = THUMB_EDGES.find((e) => e >= needed) ?? THUMB_EDGES[THUMB_EDGES.length - 1]
+  const sourceId = `${photoId}@${edge}`
 
   // Counted from clicks, not dblclick: iOS Safari does not send dblclick for taps.
   const lastClick = useRef({ id: "", time: 0 })
@@ -84,7 +91,7 @@ export function PresetGrid({ sourceId: baseId, source, crop, items, onSelect, on
     if (!source) return
     let cancelled = false
     setReady(false)
-    loadThumbSource(sourceId, source, cropRef.current)
+    loadThumbSource(sourceId, source, cropRef.current, edge)
       .then((size) => {
         if (cancelled || !size) return
         setAspect(size.width / size.height)
@@ -94,9 +101,12 @@ export function PresetGrid({ sourceId: baseId, source, crop, items, onSelect, on
     return () => {
       cancelled = true
     }
-  }, [sourceId, source])
+  }, [sourceId, source, edge])
 
-  const ctx = useMemo(() => ({ sourceId, ready, aspect, limit }), [sourceId, ready, aspect, limit])
+  const ctx = useMemo(
+    () => ({ photoId, sourceId, edge, ready, aspect, limit }),
+    [photoId, sourceId, edge, ready, aspect, limit],
+  )
 
   if (!source) {
     return (
@@ -108,7 +118,10 @@ export function PresetGrid({ sourceId: baseId, source, crop, items, onSelect, on
 
   return (
     <GridContext.Provider value={ctx}>
-      <div className={cn("grid gap-2 grid-cols-[repeat(auto-fill,minmax(150px,1fr))]", className)}>
+      <div
+        className={cn("grid gap-2 grid-cols-[repeat(auto-fill,minmax(150px,1fr))]", className)}
+        style={columns ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}
+      >
         {items.map((item) => (
           <Tile key={item.id} item={item} onSelect={handleClick} onToggleStar={onToggleStar} />
         ))}
@@ -131,6 +144,8 @@ function Tile({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [visible, setVisible] = useState(false)
   const [rendered, setRendered] = useState<string | null>(null)
+  /** The look on the canvas, whatever its resolution: it stays up while a sharper one renders. */
+  const [shown, setShown] = useState<string | null>(null)
   const [error, setError] = useState(false)
   const [strength, setStrength] = useState<number | null>(null)
   const getSettings = useRef(item.getSettings)
@@ -144,7 +159,17 @@ function Tile({
     return () => io.disconnect()
   }, [])
 
+  const look = `${grid.photoId}|${item.settingsKey}`
   const key = `${grid.sourceId}|${item.settingsKey}`
+
+  // Large tiles take several MB each: free the ones scrolled out of view.
+  useEffect(() => {
+    if (visible || !rendered || grid.edge === THUMB_EDGES[0]) return
+    if (canvasRef.current) canvasRef.current.width = canvasRef.current.height = 0
+    setRendered(null)
+    setShown(null)
+  }, [visible, rendered, grid.edge])
+
   useEffect(() => {
     if (!visible || !grid.ready || rendered === key) return
     let cancelled = false
@@ -161,6 +186,7 @@ function Tile({
           canvas.height = bmp.height
           canvas.getContext("2d")!.drawImage(bmp, 0, 0)
           setRendered(key)
+          setShown(look)
           setError(false)
         }
         bmp?.close()
@@ -172,7 +198,7 @@ function Tile({
     return () => {
       cancelled = true
     }
-  }, [visible, grid, key, rendered, item.label])
+  }, [visible, grid, key, look, rendered, item.label])
 
   const tile = (
     <button
@@ -189,7 +215,7 @@ function Tile({
           ref={canvasRef}
           className={cn("absolute inset-0 w-full h-full object-cover transition-opacity", item.dimmed && "opacity-30 grayscale")}
         />
-        {rendered !== key && !error && (
+        {shown !== look && !error && (
           <div className="absolute inset-0 flex items-center justify-center">
             <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
           </div>
@@ -197,7 +223,7 @@ function Tile({
         {error && (
           <div className="absolute inset-0 flex items-center justify-center text-[10px] text-destructive">failed</div>
         )}
-        {item.showStrength && strength !== null && rendered === key && (
+        {item.showStrength && strength !== null && shown === look && (
           <span className="absolute bottom-1.5 left-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/70">
             {strength}%
           </span>
@@ -216,7 +242,7 @@ function Tile({
   )
   // The star is a button of its own, so it sits beside the tile, not inside it.
   return (
-    <div className="relative">
+    <div className="relative" data-tile={item.active ? "active" : ""}>
       {tile}
       {onToggleStar && item.starred !== undefined && (
         <StarButton
