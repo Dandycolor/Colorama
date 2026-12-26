@@ -81,16 +81,22 @@ export function PhotoGallery({
   }, [selectedPhotoId, photos.length])
 
   const arrow =
-    "p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-30 disabled:pointer-events-none"
+    "p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-30 disabled:pointer-events-none"
 
   return (
     <div
-      className="shrink-0 min-w-0 bg-sidebar border-t border-border"
+      className="group/strip shrink-0 min-w-0"
       onDrop={handleDrop}
       onDragOver={(e) => e.preventDefault()}
     >
-      <div className="flex items-center gap-3 h-9 px-3">
-        <span className="text-[11px] text-muted-foreground font-mono tabular-nums whitespace-nowrap">
+      <div
+        className={cn(
+          "flex items-center gap-2 h-6 px-3 transition-opacity",
+          // Stays in the background until it is needed.
+          !saveFailed && "opacity-60 group-hover/strip:opacity-100 focus-within:opacity-100",
+        )}
+      >
+        <span className="text-[10px] text-muted-foreground font-mono tabular-nums whitespace-nowrap">
           {index >= 0 ? `${index + 1} / ${photos.length}` : `${photos.length} photo${photos.length !== 1 ? "s" : ""}`}
         </span>
         {photos.length > 0 && <CopyEditsBar {...copyEdits} />}
@@ -102,12 +108,12 @@ export function PhotoGallery({
             <>
               <button
                 onClick={onClear}
-                className="px-1.5 py-1 mr-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap"
+                className="px-1.5 mr-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap"
               >
                 Clear all
               </button>
               <button className={arrow} disabled={index <= 0} onClick={() => step(-1)} aria-label="Previous photo" title="Previous photo (←)">
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-3.5 h-3.5" />
               </button>
               <button
                 className={arrow}
@@ -116,26 +122,26 @@ export function PhotoGallery({
                 aria-label="Next photo"
                 title="Next photo (→)"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </>
           )}
           <label className={cn(arrow, "cursor-pointer")} title="Add photos">
             <input type="file" accept="image/*" multiple onChange={handleFileSelect} className="hidden" />
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
           </label>
         </div>
       </div>
 
       {photos.length === 0 ? (
-        <div className="h-[84px] mx-3 mb-3 border border-dashed border-muted-foreground/20 rounded flex items-center justify-center gap-2 text-muted-foreground">
-          <ImageIcon className="w-5 h-5 opacity-50" />
+        <div className="h-14 flex items-center justify-center gap-2 text-muted-foreground/70">
+          <ImageIcon className="w-4 h-4 opacity-60" />
           <p className="text-xs">Drop photos here</p>
         </div>
       ) : (
         <div
           ref={stripRef}
-          className="flex gap-2 px-3 pt-1 pb-2 overflow-x-auto"
+          className="flex gap-1.5 px-3 pt-0.5 pb-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           // A mouse wheel scrolls the strip sideways.
           onWheel={(e) => {
             if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
@@ -153,11 +159,11 @@ export function PhotoGallery({
                 }}
                 title={photo.name}
                 className={cn(
-                  "group w-24 shrink-0 cursor-pointer select-none transition-opacity",
+                  "group w-[68px] shrink-0 cursor-pointer select-none transition-opacity",
                   !current && "opacity-70 hover:opacity-100",
                 )}
               >
-                <div className={cn("relative h-16 rounded overflow-hidden", current && "ring-2 ring-foreground/60")}>
+                <div className={cn("relative h-11 rounded-[3px] overflow-hidden", current && "ring-1 ring-foreground/70")}>
                   <LibraryThumb photo={photo} />
                   {(marked.length > 0 || copyEdits.copiedFrom !== null) && (
                     <button
@@ -169,14 +175,14 @@ export function PhotoGallery({
                       aria-pressed={marked.includes(photo.id)}
                       title="Pick several photos to paste to"
                       className={cn(
-                        "absolute top-1 left-1 w-5 h-5 rounded-full border flex items-center justify-center transition-opacity",
+                        "absolute top-0.5 left-0.5 w-4 h-4 rounded-full border flex items-center justify-center transition-opacity",
                         marked.includes(photo.id)
                           ? "bg-foreground border-foreground text-background"
                           : "bg-black/40 border-white/70 text-transparent opacity-0 group-hover:opacity-100",
                         marked.length > 0 && "opacity-100",
                       )}
                     >
-                      <Check className="w-3 h-3" />
+                      <Check className="w-2.5 h-2.5" />
                     </button>
                   )}
                   <button
@@ -185,18 +191,18 @@ export function PhotoGallery({
                       onRemovePhoto(photo.id)
                     }}
                     aria-label="Remove photo"
-                    className="absolute top-1 right-1 p-0.5 bg-background/70 rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-destructive hover:text-destructive-foreground"
+                    className="absolute top-0.5 right-0.5 p-0.5 bg-background/70 rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-destructive hover:text-destructive-foreground"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-2.5 h-2.5" />
                   </button>
                   {photo.settings.lutName && (
                     <div
-                      className="absolute bottom-1 right-1 w-2 h-2 rounded-full bg-foreground/60"
+                      className="absolute bottom-1 right-1 w-1.5 h-1.5 rounded-full bg-foreground/60"
                       title={photo.settings.lutName}
                     />
                   )}
                 </div>
-                <p className={cn("mt-1 text-[10px] truncate", current ? "text-foreground" : "text-muted-foreground")}>
+                <p className={cn("mt-0.5 text-[9px] leading-3 truncate", current ? "text-foreground" : "text-muted-foreground")}>
                   {photo.name}
                 </p>
               </div>
