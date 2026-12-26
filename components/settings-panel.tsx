@@ -350,6 +350,7 @@ export function SettingsPanel({
       const lut = loadedLuts[index]
 
       const settings: Partial<PhotoSettings> = {
+        presetId: null,
         lutData: lut.data,
         lutName: lut.name,
       }

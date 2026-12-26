@@ -1,6 +1,9 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
+import { Redo2, Undo2 } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { isTextField } from "@/lib/utils"
 import { usePhotoEditor } from "@/hooks/use-photo-editor"
 import { PhotoGallery } from "./photo-gallery"
 import { PhotoPreview } from "./photo-preview"
@@ -42,6 +45,12 @@ export function PhotoEditor() {
     setSelectedPhotoId,
     addPhotos,
     removePhoto,
+    removeAllPhotos,
+    saveFailed,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
     updatePhotoSettings,
     applyLUTToAll,
     applyPresetToAll,
@@ -59,6 +68,53 @@ export function PhotoEditor() {
   const isMobile = useMediaQuery("(max-width: 768px)")
   const [showPresetGrid, setShowPresetGrid] = useState(false)
   const togglePresetGrid = useCallback(() => setShowPresetGrid((v) => !v), [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || isTextField(e.target)) return
+      // On non-Latin layouts `key` is a local letter, so fall back to the physical key.
+      const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.replace("Key", "").toLowerCase()
+      if (key === "z") (e.shiftKey ? redo : undo)()
+      else if (key === "y" && !e.shiftKey) redo()
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [undo, redo])
+
+  const historyButtons = (
+    <>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-7 w-7 p-0"
+        onClick={undo}
+        disabled={!canUndo}
+        title="Undo (Ctrl+Z)"
+        aria-label="Undo"
+      >
+        <Undo2 className="h-4 w-4" />
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-7 w-7 p-0"
+        onClick={redo}
+        disabled={!canRedo}
+        title="Redo (Ctrl+Shift+Z)"
+        aria-label="Redo"
+      >
+        <Redo2 className="h-4 w-4" />
+      </Button>
+    </>
+  )
+
+  const clearLibrary = useCallback(() => {
+    if (window.confirm("Remove all photos and their edits from this browser? Your original files are not touched.")) {
+      removeAllPhotos()
+    }
+  }, [removeAllPhotos])
 
   const presetGrid = (compact?: boolean) => (
     <EditorPresetGrid
@@ -128,7 +184,7 @@ export function PhotoEditor() {
         {/* Header - fixed */}
         <header className="h-10 flex items-center justify-between px-4 border-b border-border shrink-0 bg-sidebar">
           <span className="text-sm text-muted-foreground">untitled</span>
-          <div className="w-6 h-6" />
+          <div className="flex items-center gap-1">{historyButtons}</div>
         </header>
 
         <div className="h-[35vh] shrink-0 bg-background overflow-hidden flex flex-col">
@@ -152,6 +208,9 @@ export function PhotoEditor() {
             selectedPhotoId={selectedPhotoId}
             onSelectPhoto={setSelectedPhotoId}
             onAddPhotos={addPhotos}
+            onRemovePhoto={removePhoto}
+            onClear={clearLibrary}
+            saveFailed={saveFailed}
           />
         </div>
 
@@ -191,9 +250,11 @@ export function PhotoEditor() {
         onSelectPhoto={setSelectedPhotoId}
         onAddPhotos={addPhotos}
         onRemovePhoto={removePhoto}
+        onClear={clearLibrary}
+        saveFailed={saveFailed}
       />
 
-      {showPresetGrid ? presetGrid() : <PhotoPreview photo={selectedPhoto} />}
+      {showPresetGrid ? presetGrid() : <PhotoPreview photo={selectedPhoto} actions={historyButtons} />}
 
       <SettingsPanel
         photo={selectedPhoto}

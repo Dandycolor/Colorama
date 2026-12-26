@@ -9,6 +9,8 @@ const DOUBLE_TAP_ZOOM = 2.5
 const DOUBLE_TAP_MS = 320
 /** Movement (px) below which a press still counts as a tap. */
 const TAP_SLOP = 8
+/** Pressing this long without moving counts as holding the photo. */
+const HOLD_MS = 250
 
 interface View {
   zoom: number
@@ -21,7 +23,7 @@ const FIT: View = { zoom: 1, x: 0, y: 0 }
 /**
  * Zoom and pan for a photo centred in a container: wheel / trackpad pinch,
  * two-finger pinch, one-pointer drag, and double click / double tap to toggle
- * between 100% and a close-up. Zoom keeps the point under the cursor in place.
+ * between 100% and a close-up. Pressing and holding reports `holding`. Zoom keeps the point under the cursor in place.
  */
 export function useZoomPan(resetKey: string | null) {
   // Callback ref as state: the container only exists once a photo is open,
@@ -31,6 +33,7 @@ export function useZoomPan(resetKey: string | null) {
   const [view, setView] = useState<View>(FIT)
   const viewRef = useRef(view)
   const [gesturing, setGesturing] = useState(false)
+  const [holding, setHolding] = useState(false)
 
   const apply = useCallback(
     (next: View) => {
@@ -75,11 +78,21 @@ export function useZoomPan(resetKey: string | null) {
     const pointers = new Map<number, { x: number; y: number }>()
     let moved = 0
     let multiTouch = false
+    let held = false
+    let holdTimer: ReturnType<typeof setTimeout> | undefined
     let lastTap = { time: 0, x: 0, y: 0 }
 
     const fromCentre = (clientX: number, clientY: number) => {
       const r = container.getBoundingClientRect()
       return { x: clientX - r.left - r.width / 2, y: clientY - r.top - r.height / 2 }
+    }
+    const stopHold = () => {
+      clearTimeout(holdTimer)
+      setHolding(false)
+    }
+    // A long press on a touch screen would open the system menu over the photo.
+    const onContextMenu = (e: Event) => {
+      if (pointers.size > 0) e.preventDefault()
     }
     const onControl = (e: Event) => !!(e.target as Element).closest("button")
 
@@ -97,9 +110,17 @@ export function useZoomPan(resetKey: string | null) {
       if (pointers.size === 0) {
         moved = 0
         multiTouch = false
+        held = false
+        holdTimer = setTimeout(() => {
+          held = true
+          setHolding(true)
+        }, HOLD_MS)
       }
       pointers.set(e.pointerId, fromCentre(e.clientX, e.clientY))
-      if (pointers.size > 1) multiTouch = true
+      if (pointers.size > 1) {
+        multiTouch = true
+        stopHold()
+      }
       try {
         container.setPointerCapture(e.pointerId)
       } catch {
@@ -115,6 +136,8 @@ export function useZoomPan(resetKey: string | null) {
       const v = viewRef.current
       if (pointers.size === 1) {
         moved += Math.hypot(now.x - prev.x, now.y - prev.y)
+        // Dragging is panning; once held, small movements don't end the comparison.
+        if (moved > TAP_SLOP && !held) clearTimeout(holdTimer)
         if (v.zoom > 1) apply({ zoom: v.zoom, x: v.x + now.x - prev.x, y: v.y + now.y - prev.y })
       } else if (pointers.size === 2) {
         const other = [...pointers].find(([id]) => id !== e.pointerId)![1]
@@ -135,7 +158,8 @@ export function useZoomPan(resetKey: string | null) {
       pointers.delete(e.pointerId)
       if (pointers.size > 0) return
       setGesturing(false)
-      if (e.type !== "pointerup" || multiTouch || moved > TAP_SLOP) {
+      stopHold()
+      if (e.type !== "pointerup" || multiTouch || held || moved > TAP_SLOP) {
         lastTap.time = 0
         return
       }
@@ -155,21 +179,28 @@ export function useZoomPan(resetKey: string | null) {
     container.addEventListener("pointermove", onMove)
     container.addEventListener("pointerup", onEnd)
     container.addEventListener("pointercancel", onEnd)
+    container.addEventListener("contextmenu", onContextMenu)
     return () => {
+      stopHold()
       container.removeEventListener("wheel", onWheel)
       container.removeEventListener("pointerdown", onDown)
       container.removeEventListener("pointermove", onMove)
       container.removeEventListener("pointerup", onEnd)
       container.removeEventListener("pointercancel", onEnd)
+      container.removeEventListener("contextmenu", onContextMenu)
     }
   }, [container, apply, zoomAt])
 
   return {
     zoom: view.zoom,
+    holding,
     containerRef,
     contentRef,
     containerStyle: {
       touchAction: "none",
+      userSelect: "none",
+      WebkitUserSelect: "none",
+      WebkitTouchCallout: "none",
       cursor: view.zoom > 1 ? (gesturing ? "grabbing" : "grab") : "default",
     } as const,
     contentStyle: {

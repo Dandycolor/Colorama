@@ -3,7 +3,7 @@
 import type React from "react"
 import { useCallback, useRef } from "react"
 import type { Photo } from "@/lib/types"
-import { Plus } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { cn } from "@/lib/utils"
 
 interface MobileGalleryProps {
@@ -11,6 +11,9 @@ interface MobileGalleryProps {
   selectedPhotoId: string | null
   onSelectPhoto: (id: string) => void
   onAddPhotos: (files: FileList | File[]) => void
+  onRemovePhoto: (id: string) => void
+  onClear: () => void
+  saveFailed: boolean
 }
 
 export function MobileGallery({
@@ -18,6 +21,9 @@ export function MobileGallery({
   selectedPhotoId,
   onSelectPhoto,
   onAddPhotos,
+  onRemovePhoto,
+  onClear,
+  saveFailed,
 }: MobileGalleryProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -27,6 +33,8 @@ export function MobileGallery({
       if (files && files.length > 0) {
         onAddPhotos(files)
       }
+      // Lets the same file be picked again after it was removed.
+      e.target.value = ""
     },
     [onAddPhotos],
   )
@@ -35,6 +43,13 @@ export function MobileGallery({
     <div className="border-t border-border bg-sidebar">
       <div className="flex items-center justify-between px-3 py-2">
         <span className="text-xs text-muted-foreground uppercase tracking-wider">Library</span>
+        {saveFailed && <span className="text-[10px] text-destructive">Not saved: storage is full or off</span>}
+        <div className="flex items-center gap-2">
+        {photos.length > 0 && (
+          <button onClick={onClear} className="px-1 py-1 text-xs text-muted-foreground hover:text-foreground">
+            Clear all
+          </button>
+        )}
         <label className="cursor-pointer">
           <input 
             ref={fileInputRef}
@@ -48,6 +63,7 @@ export function MobileGallery({
             <Plus className="w-4 h-4" />
           </div>
         </label>
+        </div>
       </div>
 
       <div className="overflow-x-auto scrollbar-hide">
@@ -61,8 +77,8 @@ export function MobileGallery({
             </button>
           ) : (
             photos.map((photo) => (
+              <div key={photo.id} className="relative shrink-0">
               <button
-                key={photo.id}
                 onClick={() => onSelectPhoto(photo.id)}
                 className={cn(
                   "w-16 h-16 rounded overflow-hidden shrink-0 transition-all",
@@ -82,6 +98,18 @@ export function MobileGallery({
                   <div className="w-full h-full bg-muted animate-pulse" />
                 )}
               </button>
+              {selectedPhotoId === photo.id && (
+                <button
+                  onClick={() => {
+                    if (window.confirm("Remove this photo and its edits?")) onRemovePhoto(photo.id)
+                  }}
+                  className="absolute top-0.5 right-0.5 p-1 rounded-full bg-black/70 text-white"
+                  aria-label="Remove photo"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+              </div>
             ))
           )}
         </div>

@@ -13,6 +13,9 @@ interface PhotoGalleryProps {
   onSelectPhoto: (id: string) => void
   onAddPhotos: (files: FileList | File[]) => void
   onRemovePhoto: (id: string) => void
+  onClear: () => void
+  /** Autosave is not working (usually: browser storage is full). */
+  saveFailed: boolean
 }
 
 export function PhotoGallery({
@@ -21,6 +24,8 @@ export function PhotoGallery({
   onSelectPhoto,
   onAddPhotos,
   onRemovePhoto,
+  onClear,
+  saveFailed,
 }: PhotoGalleryProps) {
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
@@ -39,6 +44,8 @@ export function PhotoGallery({
       if (files && files.length > 0) {
         onAddPhotos(files)
       }
+      // Lets the same file be picked again after it was removed.
+      e.target.value = ""
     },
     [onAddPhotos],
   )
@@ -114,7 +121,18 @@ export function PhotoGallery({
       <div className="px-3 py-2 border-t border-border shrink-0">
         <p className="text-[10px] text-muted-foreground text-center">
           {photos.length} photo{photos.length !== 1 ? "s" : ""}
+          {photos.length > 0 && (
+            <>
+              {" · "}
+              <button onClick={onClear} className="hover:text-foreground transition-colors">
+                Clear all
+              </button>
+            </>
+          )}
         </p>
+        {saveFailed && (
+          <p className="text-[10px] text-destructive text-center mt-1">Not saved: browser storage is full or off</p>
+        )}
       </div>
     </div>
   )

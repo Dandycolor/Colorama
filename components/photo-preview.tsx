@@ -1,8 +1,9 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import type { Photo } from "@/lib/types"
-import { MoreHorizontal, ZoomIn, ZoomOut, Maximize2, Settings } from "lucide-react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { defaultSettings, type Photo } from "@/lib/types"
+import { MoreHorizontal, ZoomIn, ZoomOut, Maximize2, Settings, SplitSquareHorizontal } from "lucide-react"
+import type React from "react"
 import { useRouter } from "next/navigation"
 import {
   DropdownMenu,
@@ -14,13 +15,18 @@ import { Button } from "@/components/ui/button"
 import { createPreviewScheduler, loadPreviewSource } from "@/lib/render/renderer"
 import { formatExposure } from "@/lib/exif"
 import { useZoomPan } from "@/hooks/use-zoom-pan"
+import { cn, isTextField } from "@/lib/utils"
 
 interface PhotoPreviewProps {
   photo: Photo | null
   compact?: boolean
+  /** Undo / redo buttons, shown in the desktop header. */
+  actions?: ReactNode
 }
 
-export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
+const COMPARE_HINT = "Hold to see the original (or hold the photo, or the \\ key)"
+
+export function PhotoPreview({ photo, compact = false, actions }: PhotoPreviewProps) {
   const router = useRouter()
   const schedulerRef = useRef<ReturnType<typeof createPreviewScheduler> | null>(null)
 
@@ -33,6 +39,7 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
 
   const {
     zoom,
+    holding,
     containerRef,
     contentRef: canvasRef,
     containerStyle,
@@ -41,6 +48,38 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
     zoomOut,
     reset,
   } = useZoomPan(photoId)
+  // Before/after: the original shows while the photo, the button or the \ key is held.
+  const [comparePressed, setComparePressed] = useState(false)
+  const comparing = holding || comparePressed
+  useEffect(() => {
+    const release = () => setComparePressed(false)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "Backslash" || isTextField(e.target)) return
+      e.preventDefault()
+      setComparePressed(e.type === "keydown")
+    }
+    window.addEventListener("keydown", onKey)
+    window.addEventListener("keyup", onKey)
+    window.addEventListener("blur", release)
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("keyup", onKey)
+      window.removeEventListener("blur", release)
+    }
+  }, [])
+  const compareProps = {
+    title: COMPARE_HINT,
+    "aria-label": "Hold to see the original",
+    onPointerDown: (e: React.PointerEvent) => {
+      e.currentTarget.setPointerCapture(e.pointerId)
+      setComparePressed(true)
+    },
+    onPointerUp: () => setComparePressed(false),
+    onLostPointerCapture: () => setComparePressed(false),
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+    style: { touchAction: "none", WebkitTouchCallout: "none" },
+  } as const
+
   const zoomLabel = `${Math.round(zoom * 100)}%`
 
   // One frame scheduler per mounted preview; frames arrive from the render worker.
@@ -82,8 +121,14 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
   const settings = photo?.settings
   useEffect(() => {
     if (!photoId || !settings || loadedId !== photoId) return
-    schedulerRef.current?.render(photoId, settings)
-  }, [photoId, settings, loadedId])
+    schedulerRef.current?.render(photoId, comparing ? defaultSettings : settings)
+  }, [photoId, settings, loadedId, comparing])
+
+  const originalBadge = comparing && (
+    <span className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-full bg-black/70 text-xs text-white pointer-events-none">
+      Original
+    </span>
+  )
 
   if (!photo) {
     return (
@@ -113,6 +158,15 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
             <div className="w-6 h-6 border-2 border-muted-foreground border-t-transparent rounded-full animate-spin" />
           </div>
         )}
+        {originalBadge}
+        <Button
+          size="sm"
+          variant="secondary"
+          className={cn("absolute top-2 left-2 z-20 h-7 w-7 p-0", comparing && "bg-foreground text-background")}
+          {...compareProps}
+        >
+          <SplitSquareHorizontal className="h-3 w-3" />
+        </Button>
         <div className="absolute top-2 right-2 flex gap-1 z-20">
           <Button size="sm" variant="secondary" className="h-7 w-7 p-0" onClick={zoomIn}>
             <ZoomIn className="h-3 w-3" />
@@ -153,6 +207,15 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
           )}
         </div>
         <div className="flex items-center gap-1">
+          {actions}
+          <Button
+            size="sm"
+            variant="ghost"
+            className={cn("h-7 w-7 p-0 mr-2", comparing && "bg-foreground text-background")}
+            {...compareProps}
+          >
+            <SplitSquareHorizontal className="h-4 w-4" />
+          </Button>
           <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={zoomOut}>
             <ZoomOut className="h-4 w-4" />
           </Button>
@@ -190,6 +253,7 @@ export function PhotoPreview({ photo, compact = false }: PhotoPreviewProps) {
         className="flex-1 overflow-hidden flex items-center justify-center p-6 relative"
         style={containerStyle}
       >
+        {originalBadge}
         {isInitialLoading && (
           <div className="absolute inset-0 flex items-center justify-center bg-background/50 z-10">
             <div className="w-6 h-6 border-2 border-muted-foreground border-t-transparent rounded-full animate-spin" />

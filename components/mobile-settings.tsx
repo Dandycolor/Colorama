@@ -170,6 +170,7 @@ export function MobileSettings({
       setSelectedPresetId(null)
       setSelectedXmpIndex(null)
       onUpdateSettings(photo.id, {
+        presetId: null,
         lutData: lut.data,
         lutName: lut.name,
         lutIntensity: 100,
