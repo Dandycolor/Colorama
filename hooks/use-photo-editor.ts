@@ -397,13 +397,21 @@ export function usePhotoEditor() {
     [updatePhotoSettings],
   )
 
+  // The latest preset picked per photo. LUTs load at different speeds: one that
+  // arrives late must not replace the preset picked after it.
+  const pickRef = useRef(new Map<string, symbol>())
+
   const applyPresetToAll = useCallback(
     async (preset: Preset) => {
       try {
         // Batch: the look is the same, the strength adapts to every photo.
         const group = crypto.randomUUID()
-        for (const photo of photosRef.current) {
-          updatePhotoSettings(photo.id, await presetSettingsFor(photo, preset, autoRef.current), group)
+        const pick = Symbol()
+        const targets = photosRef.current
+        for (const photo of targets) pickRef.current.set(photo.id, pick)
+        for (const photo of targets) {
+          const settings = await presetSettingsFor(photo, preset, autoRef.current)
+          if (pickRef.current.get(photo.id) === pick) updatePhotoSettings(photo.id, settings, group)
         }
       } catch (error) {
         console.error("Failed to apply preset:", error)
@@ -416,8 +424,11 @@ export function usePhotoEditor() {
     async (preset: Preset) => {
       const photo = photosRef.current.find((p) => p.id === selectedPhotoId)
       if (!photo) return
+      const pick = Symbol()
+      pickRef.current.set(photo.id, pick)
       try {
-        updatePhotoSettings(photo.id, await presetSettingsFor(photo, preset, autoRef.current))
+        const settings = await presetSettingsFor(photo, preset, autoRef.current)
+        if (pickRef.current.get(photo.id) === pick) updatePhotoSettings(photo.id, settings)
       } catch (error) {
         console.error("Failed to apply preset:", error)
       }
