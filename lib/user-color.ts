@@ -150,6 +150,11 @@ export function mixerTable(m: HSLSettings | null | undefined): Float32Array | nu
   return table
 }
 
+/** Smooth ramp: 0 at 0, 1 from 1 on. */
+function smooth(t: number): number {
+  return t >= 1 ? 1 : t * t * (3 - 2 * t)
+}
+
 /** Applies the mixer to one pixel (0..255) in place. Greys are never touched. */
 export function mixPixel(px: Float64Array, table: Float32Array): void {
   const r = px[0] < 0 ? 0 : px[0] > 255 ? 255 : px[0]
@@ -171,7 +176,11 @@ export function mixPixel(px: Float64Array, table: Float32Array): void {
   const w = (sat >= 0.2 ? 1 : sat * 5) * (c >= 24 ? 1 : c / 24)
   const dh = (table[k] + (table[k + 3] - table[k]) * f) * w
   const ds = (table[k + 1] + (table[k + 4] - table[k + 1]) * f) * w
-  const dl = (table[k + 2] + (table[k + 5] - table[k + 2]) * f) * w
+  // Brightness needs a clearly coloured pixel. On muted surfaces (a grey-blue
+  // wall) JPEG stores the tint in coarse steps, so the hue flips between, say,
+  // aqua and blue in patches; a strong shift there would paint them dark.
+  const wl = smooth(sat * 2) * smooth(c / 48)
+  const dl = (table[k + 2] + (table[k + 5] - table[k + 2]) * f) * wl
   if (!dh && !ds && !dl) return
 
   let nr = r

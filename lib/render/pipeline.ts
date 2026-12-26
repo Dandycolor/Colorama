@@ -2,13 +2,15 @@
 // main-thread fallback. Pure: no DOM access, so it runs inside a Web Worker.
 //
 // Order:
-//   clarity/sharpness (detail.ts) -> halation (film.ts) -> bloom/streaks (light.ts) -> LUT -> exposure/brightness/contrast -> tone ranges -> WB
+//   clarity/sharpness (detail.ts) -> halation (film.ts) -> bloom/streaks (light.ts)
+//   -> tint smoothing, only with a colour mixer (chroma.ts) -> LUT -> exposure/brightness/contrast -> tone ranges -> WB
 //   -> preset curves -> user curves -> preset HSL -> user colour mixer -> saturation -> vibrance -> split toning -> fade -> grain -> film grain -> vignette
 //
 // Everything that depends only on settings is precomputed once per frame,
 // and the per-pixel loop allocates nothing.
 
 import { DEFAULT_GRAIN_SIZE, defaultLight, type PhotoSettings } from "../types"
+import { ChromaSmoother } from "./chroma"
 import { applyDetail } from "./detail"
 import { applyHalation, FilmGrain } from "./film"
 import { applyLight } from "./light"
@@ -231,6 +233,7 @@ export function renderPixels(
     mixer,
   } = p
   const film = p.filmGrain ? new FilmGrain(width, height, p.filmGrain, settings.filmGrainSize ?? DEFAULT_GRAIN_SIZE) : null
+  const chroma = presetMixer || mixer ? new ChromaSmoother(data, width, height) : null
   const userR = p.userCurves ? p.userCurves[0] : null
   const userG = p.userCurves ? p.userCurves[1] : null
   const userB = p.userCurves ? p.userCurves[2] : null
@@ -280,10 +283,21 @@ export function renderPixels(
     const ny = wyA * wyA + wy * wy
     gx0 = -1
     if (film) film.startRow(y)
+    if (chroma) chroma.startRow(y)
     for (let x = 0; x < width; x++, i += 4) {
       let r = data[i]
       let g = data[i + 1]
       let b = data[i + 2]
+
+      if (chroma) {
+        px[0] = r
+        px[1] = g
+        px[2] = b
+        chroma.apply(px, x)
+        r = px[0] < 0 ? 0 : px[0] > 255 ? 255 : px[0]
+        g = px[1] < 0 ? 0 : px[1] > 255 ? 255 : px[1]
+        b = px[2] < 0 ? 0 : px[2] > 255 ? 255 : px[2]
+      }
 
       if (lutData) {
         // Trilinear interpolation between the 8 surrounding grid points, so
