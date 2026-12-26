@@ -73,6 +73,7 @@ export function EditorPresetGrid({ photo, presets, onApply, onOriginal, onClose,
         <PresetGrid
           sourceId={photo ? `editor:${photo.id}` : "editor:none"}
           source={photo?.file ?? null}
+          crop={photo?.settings.crop}
           items={items}
           onSelect={select}
           onOpen={onClose}

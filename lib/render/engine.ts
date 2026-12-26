@@ -3,6 +3,7 @@
 // slider move only costs one pass of renderPixels.
 
 import { renderPixels, type LutTable, type RenderSettings } from "./pipeline"
+import { croppedSize, drawCropped } from "../crop"
 import { autoStrength, type AutoStrengthResult, type StrengthHints } from "./auto-strength"
 
 export const ANALYSIS_CACHE = 12
@@ -110,10 +111,12 @@ export class RenderEngine {
   /** Full-resolution render straight to an encoded JPEG. */
   async exportImage(file: Blob, settings: RenderSettings, lutId: number | null, quality: number): Promise<Blob> {
     const image = await createImageBitmap(file)
-    const { width, height } = image
+    const { crop } = settings
+    const { width, height } = crop ? croppedSize(image, crop) : image
     const canvas = this.makeCanvas(width, height)
     const ctx = ctx2d(canvas, true)
-    ctx.drawImage(image, 0, 0)
+    if (crop) drawCropped(ctx, image, image, crop)
+    else ctx.drawImage(image, 0, 0)
     image.close()
     const data = ctx.getImageData(0, 0, width, height)
     renderPixels(data.data, width, height, settings, this.lut(lutId))

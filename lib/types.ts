@@ -1,3 +1,4 @@
+import type { Crop } from "./crop"
 import type { ExifInfo } from "./exif"
 
 // Curve point for tone curves
@@ -74,6 +75,9 @@ export interface PhotoSettings {
   /** Upper bound for auto strength: the preset's own strength. */
   lutMaxIntensity?: number
 
+  /** Crop, straighten, turns and mirroring; null = the whole photo. Applied before everything else. */
+  crop?: Crop | null
+
   // LUT
   lutData: ImageData | null
   lutName: string | null
@@ -147,6 +151,7 @@ export const defaultSplitToning: SplitToning = {
 
 export const defaultSettings: PhotoSettings = {
   presetId: null,
+  crop: null,
   lutData: null,
   lutName: null,
   lutIntensity: 100,

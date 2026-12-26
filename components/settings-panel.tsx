@@ -1,7 +1,7 @@
 "use client"
 
 import type React from "react"
-import { Check, ChevronDown, Upload, X, Trash2, Circle, LayoutGrid, Rows3, SlidersHorizontal, Share } from "lucide-react"
+import { Crop, Check, ChevronDown, Upload, X, Trash2, Circle, LayoutGrid, Rows3, SlidersHorizontal, Share } from "lucide-react"
 import { useState, useCallback, useMemo, useEffect } from "react"
 import type { Photo, PhotoSettings, LoadedLUT, HSLSettings, CurvePoint } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
@@ -36,6 +36,7 @@ interface SettingsPanelProps {
   categories?: { id: string; name: string }[]
   showPresetGrid?: boolean
   onTogglePresetGrid?: () => void
+  onCrop?: () => void
   autoStrength?: boolean
   onAutoStrengthChange?: (on: boolean) => void
   onAutoStrengthNow?: () => void
@@ -249,6 +250,7 @@ export function SettingsPanel({
   onExportAll,
   onExportCurrent,
   onResetSettings,
+  onCrop,
   showPresetGrid = false,
   onTogglePresetGrid,
   autoStrength = true,
@@ -744,6 +746,19 @@ export function SettingsPanel({
             <Icon className="w-[18px] h-[18px]" />
           </button>
         ))}
+        {onCrop && (
+          <button
+            onClick={onCrop}
+            className={cn(
+              "w-9 h-9 flex items-center justify-center rounded-md hover:text-foreground hover:bg-muted/50",
+              photo.settings.crop ? "text-foreground" : "text-muted-foreground",
+            )}
+            title="Crop and straighten"
+            aria-label="Crop and straighten"
+          >
+            <Crop className="w-[18px] h-[18px]" />
+          </button>
+        )}
         {onExportCurrent && (
           <button
             onClick={onExportCurrent}

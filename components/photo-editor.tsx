@@ -7,6 +7,7 @@ import { isTextField } from "@/lib/utils"
 import { usePhotoEditor } from "@/hooks/use-photo-editor"
 import { PhotoGallery } from "./photo-gallery"
 import { PhotoPreview } from "./photo-preview"
+import { CropEditor } from "./crop-editor"
 import { EditorPresetGrid } from "./editor-preset-grid"
 import { SettingsPanel } from "./settings-panel"
 import { MobileGallery } from "./mobile-gallery"
@@ -59,6 +60,7 @@ export function PhotoEditor() {
     autoStrength,
     setAutoStrength,
     resetSettings,
+    resetLook,
   } = usePhotoEditor()
 
   const [loadedLuts, setLoadedLuts] = useState<LoadedLUT[]>([])
@@ -69,7 +71,13 @@ export function PhotoEditor() {
   const [showPresetGrid, setShowPresetGrid] = useState(false)
   const togglePresetGrid = useCallback(() => setShowPresetGrid((v) => !v), [])
 
+  const [cropOpen, setCropOpen] = useState(false)
+  const openCrop = useCallback(() => setCropOpen(true), [])
+  const cropping = cropOpen && !!selectedPhoto
+
   useEffect(() => {
+    // Crop mode has its own Cancel; undoing underneath it would be invisible.
+    if (cropping) return
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || isTextField(e.target)) return
       // On non-Latin layouts `key` is a local letter, so fall back to the physical key.
@@ -81,7 +89,19 @@ export function PhotoEditor() {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [undo, redo])
+  }, [undo, redo, cropping])
+
+  const cropEditor = cropping && (
+    <CropEditor
+      key={selectedPhoto.id}
+      photo={selectedPhoto}
+      onApply={(crop) => {
+        updatePhotoSettings(selectedPhoto.id, { crop })
+        setCropOpen(false)
+      }}
+      onCancel={() => setCropOpen(false)}
+    />
+  )
 
   const historyButtons = (
     <>
@@ -121,7 +141,7 @@ export function PhotoEditor() {
       photo={selectedPhoto}
       presets={presets}
       onApply={applyPresetToSelected}
-      onOriginal={() => selectedPhoto && resetSettings(selectedPhoto.id)}
+      onOriginal={() => selectedPhoto && resetLook(selectedPhoto.id)}
       onClose={() => setShowPresetGrid(false)}
       compact={compact}
       autoStrength={autoStrength}
@@ -180,7 +200,9 @@ export function PhotoEditor() {
 
   if (isMobile) {
     return (
-      <div className="h-[100dvh] flex flex-col bg-background overflow-hidden">
+      <>
+      {cropEditor}
+      <div className="h-[100dvh] flex flex-col bg-background overflow-hidden" inert={cropping}>
         {/* Header - fixed */}
         <header className="h-10 flex items-center justify-between px-4 border-b border-border shrink-0 bg-sidebar">
           <span className="text-sm text-muted-foreground">untitled</span>
@@ -192,7 +214,8 @@ export function PhotoEditor() {
             presetGrid(true)
           ) : (
           <div className="w-full h-full flex items-center justify-center p-2">
-            {selectedPhoto ? (
+            {/* The renderer holds one photo at a time: crop mode takes it over. */}
+            {cropping ? null : selectedPhoto ? (
               <PhotoPreview photo={selectedPhoto} compact />
             ) : (
               <div className="text-muted-foreground text-sm">Select or add a photo</div>
@@ -234,16 +257,20 @@ export function PhotoEditor() {
             categories={categories}
             showPresetGrid={showPresetGrid}
             onTogglePresetGrid={togglePresetGrid}
+        onCrop={openCrop}
             onAutoStrengthNow={autoStrengthSelected}
           />
         </div>
       </div>
+      </>
     )
   }
 
   // Desktop layout
   return (
-    <div className="h-screen flex overflow-hidden">
+    <>
+    {cropEditor}
+    <div className="h-screen flex overflow-hidden" inert={cropping}>
       <PhotoGallery
         photos={photos}
         selectedPhotoId={selectedPhotoId}
@@ -254,7 +281,13 @@ export function PhotoEditor() {
         saveFailed={saveFailed}
       />
 
-      {showPresetGrid ? presetGrid() : <PhotoPreview photo={selectedPhoto} actions={historyButtons} />}
+      {showPresetGrid ? (
+        presetGrid()
+      ) : cropping ? (
+        <div className="flex-1" />
+      ) : (
+        <PhotoPreview photo={selectedPhoto} actions={historyButtons} />
+      )}
 
       <SettingsPanel
         photo={selectedPhoto}
@@ -275,10 +308,12 @@ export function PhotoEditor() {
         categories={categories}
         showPresetGrid={showPresetGrid}
         onTogglePresetGrid={togglePresetGrid}
+        onCrop={openCrop}
         autoStrength={autoStrength}
         onAutoStrengthChange={setAutoStrength}
         onAutoStrengthNow={autoStrengthSelected}
       />
     </div>
+    </>
   )
 }

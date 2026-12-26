@@ -2,7 +2,7 @@
 
 import type React from "react"
 import { useState, useCallback, useMemo, useRef, useEffect } from "react"
-import { Upload, Settings2, Circle, Download, ChevronDown, Trash2, LayoutGrid } from "lucide-react"
+import { Crop, Upload, Settings2, Circle, Download, ChevronDown, Trash2, LayoutGrid } from "lucide-react"
 import type { Photo, PhotoSettings, LoadedLUT } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 import { parseXMPPreset } from "@/lib/xmp-parser"
@@ -34,6 +34,7 @@ interface MobileSettingsProps {
   categories?: { id: string; name: string }[]
   showPresetGrid?: boolean
   onTogglePresetGrid?: () => void
+  onCrop?: () => void
   onAutoStrengthNow?: () => void
 }
 
@@ -95,6 +96,7 @@ export function MobileSettings({
   onRemoveXMPPreset,
   onApplyPresetToSelected,
   onResetSettings,
+  onCrop,
   onExportCurrent,
   onExportAll, // Added
   presets,
@@ -232,6 +234,19 @@ export function MobileSettings({
         >
           <Circle className="w-5 h-5" />
         </button>
+        {onCrop && (
+          <button
+            onClick={onCrop}
+            disabled={!photo}
+            aria-label="Crop and straighten"
+            className={cn(
+              "p-2 rounded-lg transition-colors disabled:opacity-40",
+              settings?.crop ? "text-foreground" : "text-muted-foreground",
+            )}
+          >
+            <Crop className="w-5 h-5" />
+          </button>
+        )}
       </div>
 
       {/* Content - scrollable */}

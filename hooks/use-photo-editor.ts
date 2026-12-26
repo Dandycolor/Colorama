@@ -422,6 +422,15 @@ export function usePhotoEditor() {
     [updatePhotoSettings],
   )
 
+  /** Back to the unedited colours; the crop stays. */
+  const resetLook = useCallback(
+    (id: string) => {
+      const crop = photosRef.current.find((p) => p.id === id)?.settings.crop
+      updatePhotoSettings(id, { ...defaultSettings, crop })
+    },
+    [updatePhotoSettings],
+  )
+
   return {
     photos,
     selectedPhoto,
@@ -442,5 +451,6 @@ export function usePhotoEditor() {
     autoStrength,
     setAutoStrength,
     resetSettings,
+    resetLook,
   }
 }

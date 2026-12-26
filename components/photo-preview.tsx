@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Button } from "@/components/ui/button"
 import { createPreviewScheduler, loadPreviewSource } from "@/lib/render/renderer"
+import { cropKey } from "@/lib/crop"
 import { formatExposure } from "@/lib/exif"
 import { useZoomPan } from "@/hooks/use-zoom-pan"
 import { cn, isTextField } from "@/lib/utils"
@@ -30,12 +31,17 @@ export function PhotoPreview({ photo, compact = false, actions }: PhotoPreviewPr
   const router = useRouter()
   const schedulerRef = useRef<ReturnType<typeof createPreviewScheduler> | null>(null)
 
-  // Id of the photo whose pixels the renderer currently holds.
+  // Photo (and crop) whose pixels the renderer currently holds.
   const [loadedId, setLoadedId] = useState<string | null>(null)
-  const isInitialLoading = !!photo && loadedId !== photo.id
 
   const photoId = photo?.id ?? null
   const photoFile = photo?.file ?? null
+  const crop = photo?.settings.crop
+  const cropRef = useRef(crop)
+  cropRef.current = crop
+  // A different crop means different source pixels.
+  const sourceId = photoId && photoId + cropKey(crop)
+  const isInitialLoading = !!photo && loadedId !== sourceId
 
   const {
     zoom,
@@ -47,7 +53,7 @@ export function PhotoPreview({ photo, compact = false, actions }: PhotoPreviewPr
     zoomIn,
     zoomOut,
     reset,
-  } = useZoomPan(photoId)
+  } = useZoomPan(sourceId)
   // Before/after: the original shows while the photo, the button or the \ key is held.
   const [comparePressed, setComparePressed] = useState(false)
   const comparing = holding || comparePressed
@@ -104,25 +110,25 @@ export function PhotoPreview({ photo, compact = false, actions }: PhotoPreviewPr
 
   // Decode the photo once, at preview resolution, whenever the selection changes.
   useEffect(() => {
-    if (!photoId || !photoFile) return
+    if (!sourceId || !photoFile) return
     let cancelled = false
-    loadPreviewSource(photoId, photoFile)
+    loadPreviewSource(sourceId, photoFile, cropRef.current)
       .then((size) => {
         if (cancelled || !size) return
-        setLoadedId(photoId)
+        setLoadedId(sourceId)
       })
       .catch((err) => console.error("Failed to decode photo:", err))
     return () => {
       cancelled = true
     }
-  }, [photoId, photoFile])
+  }, [sourceId, photoFile])
 
   // Re-render on every settings change; the scheduler drops intermediate frames.
   const settings = photo?.settings
   useEffect(() => {
-    if (!photoId || !settings || loadedId !== photoId) return
-    schedulerRef.current?.render(photoId, comparing ? defaultSettings : settings)
-  }, [photoId, settings, loadedId, comparing])
+    if (!sourceId || !settings || loadedId !== sourceId) return
+    schedulerRef.current?.render(sourceId, comparing ? defaultSettings : settings)
+  }, [sourceId, settings, loadedId, comparing])
 
   const originalBadge = comparing && (
     <span className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-full bg-black/70 text-xs text-white pointer-events-none">

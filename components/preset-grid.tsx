@@ -9,6 +9,7 @@ import { Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { loadThumbSource, renderThumb } from "@/lib/render/renderer"
 import type { PhotoSettings } from "@/lib/types"
+import { cropKey, type Crop } from "@/lib/crop"
 
 export interface PresetGridItem {
   id: string
@@ -27,6 +28,7 @@ export interface PresetGridItem {
 interface Props {
   sourceId: string
   source: Blob | null
+  crop?: Crop | null
   items: PresetGridItem[]
   onSelect: (id: string) => void
   /** Double click / double tap on a tile (the first click has already selected it). */
@@ -56,7 +58,10 @@ function createLimiter(concurrency: number): Limiter {
 
 const GridContext = createContext<{ sourceId: string; ready: boolean; aspect: number; limit: Limiter } | null>(null)
 
-export function PresetGrid({ sourceId, source, items, onSelect, onOpen, className, emptyText }: Props) {
+export function PresetGrid({ sourceId: baseId, source, crop, items, onSelect, onOpen, className, emptyText }: Props) {
+  const sourceId = baseId + cropKey(crop)
+  const cropRef = useRef(crop)
+  cropRef.current = crop
   const [ready, setReady] = useState(false)
   const [aspect, setAspect] = useState(3 / 4)
   const limit = useMemo(() => createLimiter(2), [])
@@ -75,7 +80,7 @@ export function PresetGrid({ sourceId, source, items, onSelect, onOpen, classNam
     if (!source) return
     let cancelled = false
     setReady(false)
-    loadThumbSource(sourceId, source)
+    loadThumbSource(sourceId, source, cropRef.current)
       .then((size) => {
         if (cancelled || !size) return
         setAspect(size.width / size.height)

@@ -4,6 +4,7 @@
 // engine on the main thread when Workers + OffscreenCanvas are unavailable.
 
 import type { PhotoSettings } from "../types"
+import { croppedSize, drawCropped, type Crop } from "../crop"
 import { ANALYSIS_CACHE, RenderEngine } from "./engine"
 import type { AutoStrengthResult, StrengthHints } from "./auto-strength"
 import type { LutTable, RenderSettings } from "./pipeline"
@@ -144,24 +145,18 @@ let sourceGeneration = 0
  * Decodes a photo at preview resolution and hands it to the renderer.
  * Resolves to the preview size, or null if a newer photo was requested meanwhile.
  */
-export async function loadPreviewSource(id: string, file: Blob): Promise<{ width: number; height: number } | null> {
+export async function loadPreviewSource(
+  id: string,
+  file: Blob,
+  crop?: Crop | null,
+): Promise<{ width: number; height: number; full: { width: number; height: number } } | null> {
   const generation = ++sourceGeneration
-  const full = await createImageBitmap(file)
-  const scale = Math.min(1, PREVIEW_MAX_EDGE / Math.max(full.width, full.height))
-  let image = full
-  if (scale < 1) {
-    image = await createImageBitmap(full, {
-      resizeWidth: Math.round(full.width * scale),
-      resizeHeight: Math.round(full.height * scale),
-      resizeQuality: "high",
-    })
-    full.close()
-  }
+  const { image, full } = await decodeScaled(file, PREVIEW_MAX_EDGE, crop)
   if (generation !== sourceGeneration) {
     image.close()
     return null
   }
-  const size = { width: image.width, height: image.height }
+  const size = { width: image.width, height: image.height, full }
   if (getWorker()) {
     post({ type: "source", id, image }, [image])
   } else {
@@ -233,23 +228,37 @@ export const THUMB_EDGE = 480
 let thumbSource: string | null = null
 let thumbGeneration = 0
 
-async function decodeScaled(file: Blob, edge: number): Promise<ImageBitmap> {
-  const full = await createImageBitmap(file)
-  const scale = Math.min(1, edge / Math.max(full.width, full.height))
-  if (scale >= 1) return full
-  const image = await createImageBitmap(full, {
-    resizeWidth: Math.round(full.width * scale),
-    resizeHeight: Math.round(full.height * scale),
-    resizeQuality: "high",
-  })
-  full.close()
-  return image
+/** Decodes a photo, crops it and scales it down to `edge`. `full` is the uncropped size. */
+async function decodeScaled(file: Blob, edge: number, crop?: Crop | null) {
+  const bitmap = await createImageBitmap(file)
+  const full = { width: bitmap.width, height: bitmap.height }
+  const target = crop ? croppedSize(full, crop) : full
+  const scale = Math.min(1, edge / Math.max(target.width, target.height))
+  if (!crop && scale >= 1) return { image: bitmap, full }
+  const width = Math.max(1, Math.round(target.width * scale))
+  const height = Math.max(1, Math.round(target.height * scale))
+  let image: ImageBitmap
+  if (crop) {
+    const canvas = document.createElement("canvas")
+    canvas.width = width
+    canvas.height = height
+    drawCropped(canvas.getContext("2d")!, bitmap, full, crop, scale)
+    image = await createImageBitmap(canvas)
+  } else {
+    image = await createImageBitmap(bitmap, { resizeWidth: width, resizeHeight: height, resizeQuality: "high" })
+  }
+  bitmap.close()
+  return { image, full }
 }
 
 /** Decodes the photo that preset thumbnails are rendered from. Null if superseded. */
-export async function loadThumbSource(id: string, file: Blob): Promise<{ width: number; height: number } | null> {
+export async function loadThumbSource(
+  id: string,
+  file: Blob,
+  crop?: Crop | null,
+): Promise<{ width: number; height: number } | null> {
   const generation = ++thumbGeneration
-  const image = await decodeScaled(file, THUMB_EDGE)
+  const { image } = await decodeScaled(file, THUMB_EDGE, crop)
   if (generation !== thumbGeneration) {
     image.close()
     return null
@@ -290,7 +299,7 @@ function ensureAnalysisSource(id: string, file: Blob): Promise<void> {
   let pending = analysisPending.get(id)
   if (!pending) {
     pending = (async () => {
-      const image = await decodeScaled(file, ANALYSIS_EDGE)
+      const { image } = await decodeScaled(file, ANALYSIS_EDGE)
       if (getWorker()) post({ type: "analysis-source", id, image }, [image])
       else {
         getLocal().setAnalysisSource(id, image)
