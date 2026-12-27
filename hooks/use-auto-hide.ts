@@ -3,7 +3,7 @@
 import { type RefObject, useEffect, useRef, useState } from "react"
 import { useMediaQuery } from "@/hooks/use-media-query"
 
-/** Height of the zone at the bottom edge that brings the bar up. */
+/** Height of the zone at the bottom edge that brings the bar up, and that keeps it there. */
 const REVEAL_ZONE = 120
 const HIDE_DELAY_MS = 350
 const PEEK_MS = 1600
@@ -12,8 +12,9 @@ const PEEK_MS = 1600
  * Visibility of a bar at the bottom of its parent element: it shows while the
  * pointer is near the bottom edge, hides otherwise, and peeks out for a moment
  * whenever `peekKey` changes. Dragging or zooming the photo keeps it away.
+ * A smaller `revealZone` leaves more of the area usable without calling the bar up.
  */
-export function useAutoHide(ref: RefObject<HTMLElement | null>, peekKey: string, enabled: boolean): boolean {
+export function useAutoHide(ref: RefObject<HTMLElement | null>, peekKey: string, enabled: boolean, revealZone = REVEAL_ZONE): boolean {
   // Without a mouse there is nothing to hover with, so the bar stays.
   const canHover = useMediaQuery("(hover: hover)")
   const active = enabled && canHover
@@ -32,7 +33,9 @@ export function useAutoHide(ref: RefObject<HTMLElement | null>, peekKey: string,
     const area = bar?.parentElement
     if (!active || !bar || !area) return
     let timer: ReturnType<typeof setTimeout> | undefined
+    let up = false
     const show = () => {
+      up = true
       clearTimeout(timer)
       timer = undefined
       setNear(true)
@@ -42,11 +45,12 @@ export function useAutoHide(ref: RefObject<HTMLElement | null>, peekKey: string,
       else if (timer) return
       timer = setTimeout(() => {
         timer = undefined
+        up = false
         setNear(false)
       }, delay)
     }
     const onMove = (e: PointerEvent) => {
-      const close = area.getBoundingClientRect().bottom - e.clientY < REVEAL_ZONE
+      const close = area.getBoundingClientRect().bottom - e.clientY < (up ? REVEAL_ZONE : revealZone)
       // A pressed button means the photo is being dragged.
       if (close && !e.buttons) show()
       else if (!bar.contains(e.target as Node)) hide(HIDE_DELAY_MS)
@@ -68,7 +72,7 @@ export function useAutoHide(ref: RefObject<HTMLElement | null>, peekKey: string,
       area.removeEventListener("pointerleave", onLeave)
       area.removeEventListener("wheel", onWheel)
     }
-  }, [ref, active])
+  }, [ref, active, revealZone])
 
   return !active || near || peeking
 }

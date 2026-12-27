@@ -5,6 +5,7 @@ import { Grid2x2, Grid3x3, X } from "lucide-react"
 import { PresetGrid, type PresetGridItem } from "./preset-grid"
 import { presetSettingsFor } from "@/hooks/use-photo-editor"
 import { defaultSettings, type Photo } from "@/lib/types"
+import { cn } from "@/lib/utils"
 import type { Preset } from "@/lib/presets"
 import { favouritesFirst, groupByCategory } from "@/lib/preset-groups"
 
@@ -205,7 +206,11 @@ export function EditorPresetGrid({ photo, presets, categories, favourites, onTog
           <X className="w-4 h-4" />
         </button>
       </div>
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto p-3 [overflow-anchor:none]">
+      <div
+        ref={scrollRef}
+        // On desktop the filmstrip lies over the bottom edge: leave the last row room to clear it.
+        className={cn("flex-1 min-h-0 overflow-y-auto p-3 [overflow-anchor:none]", !compact && "pb-28")}
+      >
         <PresetGrid
           sourceId={photo ? `editor:${photo.id}` : "editor:none"}
           source={photo?.file ?? null}

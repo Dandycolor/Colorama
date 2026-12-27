@@ -24,11 +24,14 @@ interface PhotoGalleryProps {
   /** Autosave is not working (usually: browser storage is full). */
   saveFailed: boolean
   copyEdits: CopyEditsProps
-  /** Lies over the photo and hides while it is not in use. */
-  floating: boolean
+  /** Lies over the preset grid instead of the photo. */
+  overGrid: boolean
 }
 
-/** The library: a filmstrip under the photo. */
+/** Over the grid only the very edge calls the strip up: the tiles above it are there to be clicked. */
+const GRID_REVEAL_ZONE = 32
+
+/** The library: a filmstrip over the photo or the preset grid, hidden while it is not in use. */
 export function PhotoGallery({
   photos,
   selectedPhotoId,
@@ -40,7 +43,7 @@ export function PhotoGallery({
   onClear,
   saveFailed,
   copyEdits,
-  floating,
+  overGrid,
 }: PhotoGalleryProps) {
   const handleFileSelect = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -79,7 +82,8 @@ export function PhotoGallery({
   const shown = useAutoHide(
     rootRef,
     `${selectedPhotoId} ${photos.length} ${copyEdits.copiedFrom}`,
-    floating && index >= 0 && marked.length === 0 && !saveFailed,
+    index >= 0 && marked.length === 0 && !saveFailed,
+    overGrid ? GRID_REVEAL_ZONE : undefined,
   )
 
   const arrow =
@@ -91,17 +95,17 @@ export function PhotoGallery({
       // Only the controls and thumbnails catch the pointer; the photo around
       // them can still be dragged and zoomed.
       className={cn(
-        "group/strip shrink-0 min-w-0 pointer-events-none transition-opacity",
+        "group/strip absolute inset-x-0 bottom-0 z-10 pointer-events-none transition-opacity [--muted-foreground:rgb(255_255_255/0.75)]",
         shown ? "duration-150" : "opacity-0 duration-300 has-[:focus-visible]:opacity-100",
-        floating && "absolute inset-x-0 bottom-0 z-10 [--muted-foreground:rgb(255_255_255/0.75)]",
+        // Thumbnails over thumbnails need something between them.
+        overGrid && "pt-8 bg-gradient-to-t from-background from-60% to-transparent",
       )}
     >
       <div
         className={cn(
-          "flex items-center gap-2 h-6 px-3 transition-opacity",
+          // The shadow keeps it readable on any photo without a backing.
+          "flex items-center gap-2 h-6 px-3 transition-opacity [filter:drop-shadow(0_1px_2px_rgb(0_0_0/0.9))]",
           shown && "*:pointer-events-auto",
-          // Readable on any photo without a backing.
-          floating && "[filter:drop-shadow(0_1px_2px_rgb(0_0_0/0.9))]",
           // Stays in the background until it is needed.
           !saveFailed && "opacity-80 group-hover/strip:opacity-100 focus-within:opacity-100",
         )}
@@ -217,9 +221,8 @@ export function PhotoGallery({
                 </div>
                 <p
                   className={cn(
-                    "mt-0.5 text-[9px] leading-3 truncate",
+                    "mt-0.5 text-[9px] leading-3 truncate [filter:drop-shadow(0_1px_2px_rgb(0_0_0/0.9))]",
                     current ? "text-foreground" : "text-muted-foreground",
-                    floating && "[filter:drop-shadow(0_1px_2px_rgb(0_0_0/0.9))]",
                   )}
                 >
                   {photo.name}

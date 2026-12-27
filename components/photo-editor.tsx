@@ -412,7 +412,7 @@ export function PhotoEditor() {
           onClear={clearLibrary}
           saveFailed={saveFailed}
           copyEdits={copyProps}
-          floating={!showPresetGrid}
+          overGrid={showPresetGrid}
         />
       </div>
 
