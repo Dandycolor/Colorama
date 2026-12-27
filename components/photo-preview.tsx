@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { defaultSettings, type Photo } from "@/lib/types"
+import { defaultSettings, type Photo, type PhotoSettings } from "@/lib/types"
 import { MoreHorizontal, ZoomIn, ZoomOut, Maximize2, Settings, SplitSquareHorizontal } from "lucide-react"
 import type React from "react"
 import { useRouter } from "next/navigation"
@@ -17,17 +17,20 @@ import { cropKey } from "@/lib/crop"
 import { formatExposure } from "@/lib/exif"
 import { useZoomPan } from "@/hooks/use-zoom-pan"
 import { cn, isTextField } from "@/lib/utils"
+import { VignettePoint } from "./vignette-point"
 
 interface PhotoPreviewProps {
   photo: Photo | null
   compact?: boolean
   /** Undo / redo buttons, shown in the desktop header. */
   actions?: ReactNode
+  /** Set while the vignette is being edited: its point can then be dragged on the photo. */
+  onVignetteChange?: (changes: Partial<PhotoSettings>) => void
 }
 
 const COMPARE_HINT = "Hold to see the original (or hold the photo, or the \\ key)"
 
-export function PhotoPreview({ photo, compact = false, actions }: PhotoPreviewProps) {
+export function PhotoPreview({ photo, compact = false, actions, onVignetteChange }: PhotoPreviewProps) {
   const router = useRouter()
   const schedulerRef = useRef<ReturnType<typeof createPreviewScheduler> | null>(null)
 
@@ -136,6 +139,16 @@ export function PhotoPreview({ photo, compact = false, actions }: PhotoPreviewPr
     </span>
   )
 
+  const vignettePoint = photo && onVignetteChange && !comparing && !isInitialLoading && photo.settings.vignetteMode === "point" && (
+    <VignettePoint
+      canvasRef={canvasRef}
+      style={contentStyle}
+      zoom={zoom}
+      settings={photo.settings}
+      onChange={onVignetteChange}
+    />
+  )
+
   if (!photo) {
     return (
       <div
@@ -198,6 +211,7 @@ export function PhotoPreview({ photo, compact = false, actions }: PhotoPreviewPr
             ...contentStyle,
           }}
         />
+        {vignettePoint}
       </div>
     )
   }
@@ -270,6 +284,7 @@ export function PhotoPreview({ photo, compact = false, actions }: PhotoPreviewPr
           className="max-w-full max-h-full object-contain"
           style={contentStyle}
         />
+        {vignettePoint}
       </div>
     </div>
   )

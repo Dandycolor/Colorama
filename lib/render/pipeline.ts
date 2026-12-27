@@ -14,6 +14,7 @@ import { ChromaSmoother } from "./chroma"
 import { applyDetail } from "./detail"
 import { applyHalation, FilmGrain } from "./film"
 import { applyLight } from "./light"
+import { PointVignette } from "./vignette"
 import { channelTables, mixerTable, mixPixel, sampleTable } from "../user-color"
 
 /** Settings without the LUT payload — cheap to post to a worker. */
@@ -268,7 +269,8 @@ export function renderPixels(
 
   const cx = width / 2
   const cy = height / 2
-  const vigK = vignette ? (vignette * 0.8) / Math.sqrt(cx * cx + cy * cy) : 0
+  const pointVignette = vignette && settings.vignetteMode === "point" ? new PointVignette(width, height, vignette, settings) : null
+  const vigK = vignette && !pointVignette ? (vignette * 0.8) / Math.sqrt(cx * cx + cy * cy) : 0
 
   let i = 0
   for (let y = 0; y < height; y++) {
@@ -283,6 +285,7 @@ export function renderPixels(
     const ny = wyA * wyA + wy * wy
     gx0 = -1
     if (film) film.startRow(y)
+    if (pointVignette) pointVignette.startRow(y)
     if (chroma) chroma.startRow(y)
     for (let x = 0; x < width; x++, i += 4) {
       let r = data[i]
@@ -498,7 +501,12 @@ export function renderPixels(
         b = b < 0 ? 0 : b > 255 ? 255 : b
       }
 
-      if (vigK) {
+      if (pointVignette) {
+        const v = pointVignette.at(x)
+        r *= v
+        g *= v
+        b *= v
+      } else if (vigK) {
         const v = 1 - Math.sqrt((x - cx) * (x - cx) + dy2) * vigK
         r *= v
         g *= v

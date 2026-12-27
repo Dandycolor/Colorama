@@ -56,7 +56,7 @@ const MIN_FRAME_PX = 48
 
 interface Props {
   photo: Photo
-  onApply: (crop: Crop | null) => void
+  onApply: (crop: Crop | null, raw: Size) => void
   onCancel: () => void
 }
 
@@ -201,7 +201,7 @@ export function CropEditor({ photo, onApply, onCancel }: Props) {
     setAspect({ label: "Free", value: null })
   }
 
-  const apply = () => raw && onApply(normalizeCrop(crop))
+  const apply = () => raw && onApply(normalizeCrop(crop), raw)
 
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => rootRef.current?.focus(), [])

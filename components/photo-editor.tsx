@@ -13,6 +13,7 @@ import { SettingsPanel } from "./settings-panel"
 import { MobileGallery } from "./mobile-gallery"
 import { MobileSettings } from "./mobile-settings"
 import { exportImage } from "@/lib/render/renderer"
+import { vignetteAfterCrop } from "@/lib/render/vignette"
 import type { LoadedLUT, Photo, PhotoSettings } from "@/lib/types"
 import { usePresets } from "@/hooks/use-presets"
 import { useFavourites } from "@/hooks/use-favourites"
@@ -139,6 +140,16 @@ export function PhotoEditor() {
     setPicked([])
   }, [pasteEdits, photos])
 
+  // The vignette point can be dragged on the preview while its settings are open.
+  const [effectsOpen, setEffectsOpen] = useState(false)
+  const editVignette = useCallback(
+    (changes: Partial<PhotoSettings>) => {
+      if (selectedPhotoId) updatePhotoSettings(selectedPhotoId, changes)
+    },
+    [selectedPhotoId, updatePhotoSettings],
+  )
+  const onVignetteChange = effectsOpen ? editVignette : undefined
+
   const [cropOpen, setCropOpen] = useState(false)
   const openCrop = useCallback(() => setCropOpen(true), [])
   const cropping = cropOpen && !!selectedPhoto
@@ -187,8 +198,8 @@ export function PhotoEditor() {
     <CropEditor
       key={selectedPhoto.id}
       photo={selectedPhoto}
-      onApply={(crop) => {
-        updatePhotoSettings(selectedPhoto.id, { crop })
+      onApply={(crop, raw) => {
+        updatePhotoSettings(selectedPhoto.id, { crop, ...vignetteAfterCrop(selectedPhoto.settings, raw, crop) })
         setCropOpen(false)
       }}
       onCancel={() => setCropOpen(false)}
@@ -311,7 +322,7 @@ export function PhotoEditor() {
           <div className="w-full h-full flex items-center justify-center p-2">
             {/* The renderer holds one photo at a time: crop mode takes it over. */}
             {cropping ? null : selectedPhoto ? (
-              <PhotoPreview photo={selectedPhoto} compact />
+              <PhotoPreview photo={selectedPhoto} compact onVignetteChange={onVignetteChange} />
             ) : (
               <div className="text-muted-foreground text-sm">Select or add a photo</div>
             )}
@@ -358,6 +369,7 @@ export function PhotoEditor() {
             favourites={favourites}
             onToggleFavourite={toggleFavourite}
             showPresetGrid={showPresetGrid}
+            onEffectsOpen={setEffectsOpen}
             onTogglePresetGrid={togglePresetGrid}
         onCrop={openCrop}
             onAutoStrengthNow={autoStrengthSelected}
@@ -386,7 +398,7 @@ export function PhotoEditor() {
         ) : cropping ? (
           <div className="flex-1" />
         ) : (
-          <PhotoPreview photo={selectedPhoto} actions={historyButtons} />
+          <PhotoPreview photo={selectedPhoto} actions={historyButtons} onVignetteChange={onVignetteChange} />
         )}
 
         <PhotoGallery
@@ -425,6 +437,7 @@ export function PhotoEditor() {
         favourites={favourites}
         onToggleFavourite={toggleFavourite}
         showPresetGrid={showPresetGrid}
+        onEffectsOpen={setEffectsOpen}
         onTogglePresetGrid={togglePresetGrid}
         onCrop={openCrop}
         autoStrength={autoStrength}

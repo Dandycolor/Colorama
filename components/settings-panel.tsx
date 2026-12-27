@@ -13,6 +13,7 @@ import { ColorMixer, CurvesEditor } from "./color-tools"
 import { OWN_CATEGORY } from "@/lib/own-presets"
 import { favouritesFirst, groupByCategory } from "@/lib/preset-groups"
 import { StarButton } from "./star-button"
+import { VignetteControls } from "./vignette-point"
 import { OwnPresetTools, SavePresetButton, type OwnPresetActions } from "./own-preset-controls"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -44,6 +45,8 @@ interface SettingsPanelProps {
   favourites: ReadonlySet<string>
   onToggleFavourite: (id: string) => void
   showPresetGrid?: boolean
+  /** Tells whether the Effects tab is open: the preview shows its handles only then. */
+  onEffectsOpen?: (open: boolean) => void
   onTogglePresetGrid?: () => void
   onCrop?: () => void
   autoStrength?: boolean
@@ -180,6 +183,7 @@ export function SettingsPanel({
   onResetSettings,
   onCrop,
   showPresetGrid = false,
+  onEffectsOpen,
   onTogglePresetGrid,
   autoStrength = true,
   onAutoStrengthChange,
@@ -189,6 +193,8 @@ export function SettingsPanel({
   const [selectedXMPIndex, setSelectedXMPIndex] = useState<number | null>(null)
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<"gallery" | "adjust" | "effects">("gallery")
+
+  useEffect(() => onEffectsOpen?.(activeTab === "effects"), [activeTab, onEffectsOpen])
 
   // Presets can also be applied from the grid view: follow the photo's preset.
   const photoPresetId = photo?.settings.presetId ?? null
@@ -682,11 +688,10 @@ export function SettingsPanel({
                 onChange={(v) => updateSetting("grain", v)}
                 min={0}
               />
-              <SliderRow
-                label="Vignette"
-                value={photo.settings.vignette}
-                onChange={(v) => updateSetting("vignette", v)}
-                min={0}
+              <VignetteControls
+                settings={photo.settings}
+                onChange={(changes) => onUpdateSettings(photo.id, changes)}
+                Row={SliderRow}
               />
             </Section>
           </div>

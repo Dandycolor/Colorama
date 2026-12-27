@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { ColorMixer, CurvesEditor } from "./color-tools"
 import { StarButton } from "./star-button"
+import { VignetteControls } from "./vignette-point"
 import { OwnPresetTools, SavePresetButton, type OwnPresetActions } from "./own-preset-controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 
@@ -39,6 +40,7 @@ interface MobileSettingsProps {
   favourites: ReadonlySet<string>
   onToggleFavourite: (id: string) => void
   showPresetGrid?: boolean
+  onEffectsOpen?: (open: boolean) => void
   onTogglePresetGrid?: () => void
   onCrop?: () => void
   onAutoStrengthNow?: () => void
@@ -113,10 +115,12 @@ export function MobileSettings({
   favourites,
   onToggleFavourite,
   showPresetGrid = false,
+  onEffectsOpen,
   onTogglePresetGrid,
   onAutoStrengthNow,
   }: MobileSettingsProps) {
   const [activeTab, setActiveTab] = useState<MobileTab>("presets")
+  useEffect(() => onEffectsOpen?.(activeTab === "effects"), [activeTab, onEffectsOpen])
   const [selectedPresetCategory, setSelectedPresetCategory] = useState<string>("all")
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
   const [selectedLutIndex, setSelectedLutIndex] = useState<number | null>(null)
@@ -653,12 +657,11 @@ export function MobileSettings({
                   min={0}
                   max={100}
                 />
-                <MobileSliderRow
-                  label="Vignette"
-                  value={settings.vignette}
-                  onChange={(v) => updateSetting("vignette", v)}
-                  min={0}
-                  max={100}
+                <VignetteControls
+                  settings={settings}
+                  onChange={(changes) => photo && onUpdateSettings(photo.id, changes)}
+                  Row={MobileSliderRow}
+                  className="px-4"
                 />
               </CollapsibleContent>
             </Collapsible>

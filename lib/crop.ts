@@ -215,6 +215,41 @@ export function croppedSize(raw: Size, crop: Crop): Size {
   }
 }
 
+/**
+ * Where a point of one finished picture (as fractions of it) lies in another
+ * crop of the same photo. `scale` converts lengths given in frame diagonals.
+ */
+export function remapPoint(p: { x: number; y: number }, raw: Size, from: Crop | null, to: Crop | null) {
+  const a = from ?? FULL_CROP
+  const b = to ?? FULL_CROP
+  const turned = (x: number, y: number, quarter: number) => {
+    const cos = [1, 0, -1, 0][((quarter % 4) + 4) % 4]
+    const sin = [0, 1, 0, -1][((quarter % 4) + 4) % 4]
+    return { x: x * cos - y * sin, y: x * sin + y * cos }
+  }
+  // Frame a -> oriented photo -> raw photo, all measured from the photo's centre.
+  const oa = orientedSize(raw, a.turns)
+  const u = (p.x - 0.5) * a.w * oa.width
+  const v = (p.y - 0.5) * a.h * oa.height
+  const ca = Math.cos(rad(a.angle))
+  const sa = Math.sin(rad(a.angle))
+  const ox = (a.cx - 0.5) * oa.width + u * ca + v * sa
+  const oy = (a.cy - 0.5) * oa.height - u * sa + v * ca
+  const r = turned(a.flip ? -ox : ox, oy, -a.turns)
+  // Raw photo -> oriented photo -> frame b.
+  const ob = orientedSize(raw, b.turns)
+  const t = turned(r.x, r.y, b.turns)
+  const qx = (b.flip ? -t.x : t.x) - (b.cx - 0.5) * ob.width
+  const qy = t.y - (b.cy - 0.5) * ob.height
+  const cb = Math.cos(rad(b.angle))
+  const sb = Math.sin(rad(b.angle))
+  return {
+    x: 0.5 + (qx * cb - qy * sb) / (b.w * ob.width),
+    y: 0.5 + (qx * sb + qy * cb) / (b.h * ob.height),
+    scale: Math.hypot(a.w * oa.width, a.h * oa.height) / Math.hypot(b.w * ob.width, b.h * ob.height),
+  }
+}
+
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 
 /** Draws the cropped photo over a canvas of croppedSize() × scale. */

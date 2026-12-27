@@ -2,7 +2,7 @@
 // Telegram bot (server). No fetching here: the caller supplies the parsed LUT.
 
 import type { Preset } from "./presets"
-import { DEFAULT_GRAIN_SIZE, defaultLight, defaultCurve, defaultHSL, type PhotoSettings } from "./types"
+import { DEFAULT_GRAIN_SIZE, defaultLight, defaultVignette, defaultCurve, defaultHSL, type PhotoSettings } from "./types"
 
 /**
  * Settings a preset applies: its LUT (if any) at the preset's strength plus
@@ -39,6 +39,7 @@ export function presetSettings(preset: Preset, lut: ImageData | null): Partial<P
     filmGrain: 0,
     filmGrainSize: DEFAULT_GRAIN_SIZE,
     ...defaultLight,
+    ...defaultVignette,
     curves: {
       rgb: preset.curves?.rgb ?? [...defaultCurve],
       red: preset.curves?.red ?? [...defaultCurve],

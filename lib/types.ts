@@ -95,6 +95,14 @@ export interface PhotoSettings {
   /** -100 blue .. 100 amber. */
   streakTemperature?: number
 
+  /** "frame" darkens towards the corners, "point" away from a point (see render/vignette.ts). */
+  vignetteMode?: "frame" | "point"
+  /** The point, as fractions of the cropped frame. */
+  vignetteX?: number
+  vignetteY?: number
+  /** How far the light reaches around the point, 0..100. */
+  vignetteSpread?: number
+
   // LUT
   lutData: ImageData | null
   lutName: string | null
@@ -176,6 +184,13 @@ export const defaultLight = {
   streakTemperature: -60,
 }
 
+export const defaultVignette = {
+  vignetteMode: "frame" as "frame" | "point",
+  vignetteX: 0.5,
+  vignetteY: 0.5,
+  vignetteSpread: 50,
+}
+
 export const defaultSettings: PhotoSettings = {
   presetId: null,
   crop: null,
@@ -185,6 +200,7 @@ export const defaultSettings: PhotoSettings = {
   filmGrain: 0,
   filmGrainSize: DEFAULT_GRAIN_SIZE,
   ...defaultLight,
+  ...defaultVignette,
   lutData: null,
   lutName: null,
   lutIntensity: 100,
