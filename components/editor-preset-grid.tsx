@@ -6,6 +6,7 @@ import { PresetGrid, type PresetGridItem } from "./preset-grid"
 import { presetSettingsFor } from "@/hooks/use-photo-editor"
 import { defaultSettings, type Photo } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
+import { favouritesFirst, groupByCategory } from "@/lib/preset-groups"
 
 const ORIGINAL = "__original"
 
@@ -96,6 +97,7 @@ function useColumns(compact: boolean) {
 interface Props {
   photo: Photo | null
   presets: Preset[]
+  categories: { id: string; name: string }[]
   favourites: ReadonlySet<string>
   onToggleFavourite: (id: string) => void
   onApply: (preset: Preset) => void
@@ -107,16 +109,37 @@ interface Props {
 }
 
 /** The current photo rendered with every preset; a click applies a tile, a double click also returns to the photo. */
-export function EditorPresetGrid({ photo, presets, favourites, onToggleFavourite, onApply, onOriginal, onClose, compact, autoStrength }: Props) {
+export function EditorPresetGrid({ photo, presets, categories, favourites, onToggleFavourite, onApply, onOriginal, onClose, compact, autoStrength }: Props) {
   // Favourites come first, as they were when the grid opened: starring a tile
   // must not make it jump away from under the cursor.
   const [first] = useState(favourites)
   const ordered = useMemo(
-    () => [...presets.filter((p) => first.has(p.id)), ...presets.filter((p) => !first.has(p.id))],
-    [presets, first],
+    () => favouritesFirst(presets, groupByCategory(presets, categories), first).flatMap((g) => g.items),
+    [presets, categories, first],
   )
   const { scrollRef, columns, max, setColumns, tileWidth } = useColumns(!!compact)
   const activeId = photo?.settings.presetId ?? null
+
+  // Presets can be stepped through with the up / down keys: follow them. After a
+  // click the grid stays put, or a double click would miss its tile.
+  const byKey = useRef(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") byKey.current = true
+    }
+    const onPointer = () => {
+      byKey.current = false
+    }
+    window.addEventListener("keydown", onKey, true)
+    window.addEventListener("pointerdown", onPointer, true)
+    return () => {
+      window.removeEventListener("keydown", onKey, true)
+      window.removeEventListener("pointerdown", onPointer, true)
+    }
+  }, [])
+  useEffect(() => {
+    if (byKey.current) scrollRef.current?.querySelector('[data-tile="active"]')?.scrollIntoView({ block: "nearest" })
+  }, [activeId, scrollRef])
 
   const items = useMemo<PresetGridItem[]>(
     () => [

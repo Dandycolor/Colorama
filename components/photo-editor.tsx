@@ -232,6 +232,7 @@ export function PhotoEditor() {
     <EditorPresetGrid
       photo={selectedPhoto}
       presets={presets}
+      categories={categories}
       favourites={favourites}
       onToggleFavourite={toggleFavourite}
       onApply={applyPresetToSelected}

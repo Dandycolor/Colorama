@@ -2,7 +2,7 @@
 
 import type React from "react"
 import { Crop, Check, ChevronDown, Upload, X, Trash2, Circle, LayoutGrid, Rows3, SlidersHorizontal, Share } from "lucide-react"
-import { useState, useCallback, useMemo, useEffect } from "react"
+import { useState, useCallback, useMemo, useEffect, useRef } from "react"
 import { DEFAULT_GRAIN_SIZE, defaultLight, type Photo, type PhotoSettings, type LoadedLUT } from "@/lib/types"
 import type { Preset } from "@/lib/presets"
 import { parseXMPPreset } from "@/lib/xmp-parser"
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { ColorMixer, CurvesEditor } from "./color-tools"
 import { OWN_CATEGORY } from "@/lib/own-presets"
+import { favouritesFirst, groupByCategory } from "@/lib/preset-groups"
 import { StarButton } from "./star-button"
 import { OwnPresetTools, SavePresetButton, type OwnPresetActions } from "./own-preset-controls"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -806,6 +807,51 @@ interface PresetListProps {
   onToggleFavourite: (id: string) => void
 }
 
+/** While a key is held, wait this long between presets so the photo can keep up. */
+const KEY_REPEAT_MS = 120
+
+/** Up / down pick the previous / next preset of the list, while the list is on screen. */
+function usePresetKeys(
+  rootRef: React.RefObject<HTMLDivElement | null>,
+  groups: { items: Preset[] }[],
+  selectedId: string | null,
+  onSelect: (preset: Preset) => void,
+) {
+  const state = useRef({ groups, selectedId, onSelect })
+  state.current = { groups, selectedId, onSelect }
+
+  useEffect(() => {
+    let last = 0
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+      const root = rootRef.current
+      // Crop mode makes the page behind it inert.
+      if (!root || root.closest("[inert]")) return
+      const target = e.target instanceof Element ? e.target : null
+      // Sliders on this tab keep left / right; every other field or menu keeps all its keys.
+      const slider = target?.matches("input[type=range]")
+      if (!slider && target?.closest("input, textarea, select, [contenteditable], [role]")) return
+      e.preventDefault()
+      if (e.repeat && e.timeStamp - last < KEY_REPEAT_MS) return
+      last = e.timeStamp
+
+      const { groups, selectedId, onSelect } = state.current
+      const list = groups.flatMap((g) => g.items)
+      const at = list.findIndex((p) => p.id === selectedId)
+      const next = at < 0 ? list[0] : list[at + (e.key === "ArrowUp" ? -1 : 1)]
+      if (!next) return
+      onSelect(next)
+      const row = root.querySelector<HTMLElement>(`[data-preset="${CSS.escape(next.id)}"]`)
+      row?.scrollIntoView({ block: "nearest" })
+      // Enter or Space must not press the row that was clicked before.
+      if (target?.closest("[data-preset]")) row?.focus({ preventScroll: true })
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [rootRef])
+}
+
 function PresetList({
   presets,
   categories,
@@ -815,38 +861,26 @@ function PresetList({
   onToggleFavourite,
 }: PresetListProps) {
   const { groups, colors } = useMemo(() => {
-    const order = categories.filter((c) => c.id !== "all")
-    const byCat = new Map<string, Preset[]>()
-    for (const p of presets) {
-      const list = byCat.get(p.category) ?? []
-      list.push(p)
-      byCat.set(p.category, list)
-    }
-    const known = order.filter((c) => byCat.has(c.id)).map((c) => ({ ...c, items: byCat.get(c.id)! }))
-    const rest = [...byCat.keys()]
-      .filter((id) => !order.some((c) => c.id === id))
-      .map((id) => ({ id, name: id, items: byCat.get(id)! }))
-    const all = [...known, ...rest]
+    const all = groupByCategory(presets, categories)
     // Colours come from the home group, so starring a preset never recolours the
     // list. The user's own group has a colour apart and doesn't count.
     const colors = new Map<string, string>()
     all
       .filter((g) => g.id !== OWN_CATEGORY)
       .forEach((g, gi) => g.items.forEach((p, i) => colors.set(p.id, chipColor(gi, i))))
-    const starred = presets.filter((p) => favourites.has(p.id))
-    const groups = all
-      .map((g) => ({ ...g, items: g.items.filter((p) => !favourites.has(p.id)) }))
-      .filter((g) => g.items.length > 0)
-    if (starred.length) groups.unshift({ id: "favourites", name: "Favourites", items: starred })
+    const groups = favouritesFirst(presets, all, favourites)
     return { groups, colors }
   }, [presets, categories, favourites])
+
+  const rootRef = useRef<HTMLDivElement>(null)
+  usePresetKeys(rootRef, groups, selectedId, onSelect)
 
   if (!presets.length) {
     return <p className="px-5 py-6 text-xs text-muted-foreground">No presets yet — add them in the admin.</p>
   }
 
   return (
-    <div className="pl-5 pr-3">
+    <div ref={rootRef} className="pl-5 pr-3">
       {groups.map((group) => (
         <section key={group.id} className="pb-4">
           {groups.length > 1 && (
@@ -860,8 +894,9 @@ function PresetList({
                 <li key={preset.id}>
                   <div className="flex items-center group/row">
                   <button
+                    data-preset={preset.id}
                     onClick={() => onSelect(preset)}
-                    className="flex-1 min-w-0 flex items-center gap-3 py-1 text-left group"
+                    className="flex-1 min-w-0 flex items-center gap-3 py-1 text-left group rounded outline-none focus-visible:bg-muted/60 scroll-my-12"
                     title={preset.description}
                   >
                     <span
